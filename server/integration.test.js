@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 import bcrypt from "bcryptjs";
 import { app } from "./app.js";
@@ -21,6 +23,8 @@ test("citizen application moves through officer workflow and issues a verifiable
   const officerHash = await bcrypt.hash(testPassword, 4);
   let applicationId;
   let server;
+  let eventStreamController;
+  let eventStreamReader;
 
   try {
     await pool.execute(
@@ -82,6 +86,36 @@ test("citizen application moves through officer workflow and issues a verifiable
     assert.equal(draft.status, "draft");
     requireOk(await request(`/applications/${applicationId}/submit`, { method: "POST", cookie: citizenCookie, body: {} }));
 
+    eventStreamController = new AbortController();
+    const streamResponse = await fetch(`${baseUrl}/applications/${applicationId}/events/stream`, {
+      headers: { Cookie: citizenCookie },
+      signal: eventStreamController.signal,
+    });
+    assert.equal(streamResponse.status, 200);
+    eventStreamReader = streamResponse.body.getReader();
+    const decoder = new TextDecoder();
+    let streamText = "";
+    const waitForSseText = async (expected) => {
+      const deadline = Date.now() + 3000;
+      while (!streamText.includes(expected)) {
+        const remaining = deadline - Date.now();
+        assert.ok(remaining > 0, `Timed out waiting for SSE event: ${expected}`);
+        let timeout;
+        try {
+          const result = await Promise.race([
+            eventStreamReader.read(),
+            new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error("SSE event timed out.")), remaining); }),
+          ]);
+          assert.ok(!result.done, "SSE stream closed before the expected event.");
+          streamText += decoder.decode(result.value, { stream: true });
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+      return streamText;
+    };
+    await waitForSseText("event: connected");
+
     const [[payment]] = await pool.execute("SELECT amount_cents, status, provider FROM payment_records WHERE application_id = ?", [applicationId]);
     assert.deepEqual(payment, { amount_cents: 0, status: "waived", provider: "zero-fee" });
 
@@ -105,6 +139,7 @@ test("citizen application moves through officer workflow and issues a verifiable
     };
 
     await officerAction(0, "approve");
+    assert.match(await waitForSseText('"type":"step_approved"'), /event: application\.update/);
     assert.equal((await officerAction(1, "request_changes", "Please clarify the request.")).status, "needs_resubmission");
     requireOk(await request(`/applications/${applicationId}/resubmit`, {
       method: "POST",
@@ -133,6 +168,7 @@ test("citizen application moves through officer workflow and issues a verifiable
     assert.equal(verification.valid, true);
     assert.equal(verification.referenceNumber, draft.referenceNumber);
   } finally {
+    eventStreamController?.abort();
     if (server) {
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
@@ -146,5 +182,107 @@ test("citizen application moves through officer workflow and issues a verifiable
     await pool.execute("DELETE FROM service_catalog WHERE id = ?", [serviceId]);
     await pool.execute("DELETE FROM users WHERE email IN (?, ?, ?)", officerEmails);
     await pool.execute("DELETE FROM users WHERE email = ?", [citizenEmail]);
+  }
+});
+
+test("operators can publish a new active workflow version from JSON", async () => {
+  const suffix = randomUUID();
+  const serviceId = randomUUID();
+  const initialTemplateId = randomUUID();
+  const slug = `workflow-publish-${suffix}`;
+
+  try {
+    await pool.execute(
+      "INSERT INTO service_catalog (id, slug, name, description, form_fields, fee_cents) VALUES (?, ?, ?, ?, ?, 0)",
+      [serviceId, slug, "Workflow Publish Test", "Temporary workflow publisher test.", JSON.stringify([])],
+    );
+    await pool.execute(
+      "INSERT INTO workflow_templates (id, service_id, version, name, is_active) VALUES (?, ?, 1, ?, TRUE)",
+      [initialTemplateId, serviceId, "Initial template"],
+    );
+    await pool.execute(
+      "INSERT INTO workflow_template_steps (id, template_id, position, title, officer_role) VALUES (?, ?, 1, ?, ?)",
+      [randomUUID(), initialTemplateId, "Initial review", "intake_officer"],
+    );
+
+    const command = spawnSync(process.execPath, [fileURLToPath(new URL("./configure-workflow.js", import.meta.url))], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        WORKFLOW_SERVICE_SLUG: slug,
+        WORKFLOW_NAME: "Published test template",
+        WORKFLOW_STEPS_JSON: JSON.stringify([
+          { title: "Intake", officerRole: "intake_officer" },
+          { title: "Final review", officerRole: "approving_officer" },
+        ]),
+      },
+    });
+    assert.equal(command.status, 0, command.stderr || command.stdout);
+
+    const [templates] = await pool.execute(
+      "SELECT version, is_active FROM workflow_templates WHERE service_id = ? ORDER BY version",
+      [serviceId],
+    );
+    assert.deepEqual(templates, [{ version: 1, is_active: 0 }, { version: 2, is_active: 1 }]);
+    const [publishedSteps] = await pool.execute(
+      `SELECT step.title, step.officer_role FROM workflow_template_steps step
+       JOIN workflow_templates template ON template.id = step.template_id
+       WHERE template.service_id = ? AND template.version = 2 ORDER BY step.position`,
+      [serviceId],
+    );
+    assert.deepEqual(publishedSteps, [
+      { title: "Intake", officer_role: "intake_officer" },
+      { title: "Final review", officer_role: "approving_officer" },
+    ]);
+  } finally {
+    await pool.execute(
+      `DELETE FROM workflow_template_steps WHERE template_id IN
+       (SELECT id FROM workflow_templates WHERE service_id = ?)`,
+      [serviceId],
+    );
+    await pool.execute("DELETE FROM workflow_templates WHERE service_id = ?", [serviceId]);
+    await pool.execute("DELETE FROM service_catalog WHERE id = ?", [serviceId]);
+  }
+});
+
+test("rerunning seeds preserves the operator-published workflow version", async () => {
+  const [[service]] = await pool.execute("SELECT id FROM service_catalog WHERE slug = 'benefits-support'");
+  assert.ok(service);
+  const [[activeTemplate]] = await pool.execute(
+    "SELECT version FROM workflow_templates WHERE service_id = ? AND is_active = TRUE ORDER BY version DESC LIMIT 1",
+    [service.id],
+  );
+  const baselineVersion = Number(activeTemplate.version);
+  const publishedVersion = baselineVersion + 1;
+
+  try {
+    const publish = spawnSync(process.execPath, [fileURLToPath(new URL("./configure-workflow.js", import.meta.url))], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        WORKFLOW_SERVICE_SLUG: "benefits-support",
+        WORKFLOW_NAME: "Seed preservation test",
+        WORKFLOW_STEPS_JSON: JSON.stringify([{ title: "Preservation review", officerRole: "intake_officer" }]),
+      },
+    });
+    assert.equal(publish.status, 0, publish.stderr || publish.stdout);
+
+    const seed = spawnSync(process.execPath, [fileURLToPath(new URL("./seed.js", import.meta.url))], { encoding: "utf8" });
+    assert.equal(seed.status, 0, seed.stderr || seed.stdout);
+    const [[activeAfterSeed]] = await pool.execute(
+      "SELECT version FROM workflow_templates WHERE service_id = ? AND is_active = TRUE ORDER BY version DESC LIMIT 1",
+      [service.id],
+    );
+    assert.equal(Number(activeAfterSeed.version), publishedVersion);
+  } finally {
+    const [[testTemplate]] = await pool.execute(
+      "SELECT id FROM workflow_templates WHERE service_id = ? AND version = ?",
+      [service.id, publishedVersion],
+    );
+    if (testTemplate) {
+      await pool.execute("DELETE FROM workflow_template_steps WHERE template_id = ?", [testTemplate.id]);
+      await pool.execute("DELETE FROM workflow_templates WHERE id = ?", [testTemplate.id]);
+    }
+    await pool.execute("UPDATE workflow_templates SET is_active = TRUE WHERE service_id = ? AND version = ?", [service.id, baselineVersion]);
   }
 });

@@ -80,11 +80,10 @@ async function seedCatalog() {
     );
     const [[savedService]] = await pool.execute("SELECT id FROM service_catalog WHERE slug = ?", [service.slug]);
     const templateId = randomUUID();
-    await pool.execute("UPDATE workflow_templates SET is_active = FALSE WHERE service_id = ?", [savedService.id]);
     await pool.execute(
       `INSERT INTO workflow_templates (id, service_id, version, name, is_active)
        VALUES (?, ?, 1, ?, TRUE)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), is_active = TRUE`,
+       ON DUPLICATE KEY UPDATE name = VALUES(name)`,
       [templateId, savedService.id, `${service.name} review`],
     );
     const [[savedTemplate]] = await pool.execute(

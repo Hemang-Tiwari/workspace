@@ -44,6 +44,15 @@ npm run create:officer
 
 Valid officer roles are `intake_officer`, `case_officer`, and `approving_officer`. Each configured workflow step is stored in MySQL with its position and required role; submissions are assigned to the least-loaded active officer for the first step. Officers can approve, reject, request citizen changes, or return an application to the prior approved step. Decisions and citizen actions are recorded in the application event history and streamed to open application views.
 
+Operators can publish a new version of a service workflow without changing route logic. Existing applications keep their original workflow snapshot; new applications use the new active version. Every referenced officer role must have at least one active officer before applications using that step can be submitted.
+
+```bash
+WORKFLOW_SERVICE_SLUG=benefits-support \
+WORKFLOW_NAME="Benefits review v2" \
+WORKFLOW_STEPS_JSON='[{"title":"Initial review","officerRole":"intake_officer"},{"title":"Eligibility assessment","officerRole":"case_officer"},{"title":"Final decision","officerRole":"approving_officer"}]' \
+npm run workflow:publish
+```
+
 All seeded service fees are zero. Submissions create a waived payment-ledger record; no payment-provider charge is attempted. A real payment gateway requires a provider account, credentials, webhook verification, and reconciliation work. Certificates in this environment are generated portal records and PDFs; their legal validity depends on the issuing authority and applicable rules.
 
 Run checks with `npm run test:unit`, `npm run test:integration`, and `npm run build`. The integration test uses the configured MySQL database and removes its temporary records.

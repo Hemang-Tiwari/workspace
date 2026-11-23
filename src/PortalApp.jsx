@@ -1,0 +1,569 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BadgeCheck,
+  BriefcaseBusiness,
+  CalendarDays,
+  CheckCircle2,
+  CircleAlert,
+  Clock3,
+  CreditCard,
+  Download,
+  ExternalLink,
+  FileText,
+  HeartPulse,
+  House,
+  IdCard,
+  Landmark,
+  LockKeyhole,
+  LogOut,
+  Mail,
+  Menu,
+  Search,
+  ShieldCheck,
+  UserRound,
+  X,
+} from "lucide-react";
+import "./App.css";
+import "./Portal.css";
+
+const API_ROOT = `${import.meta.env.BASE_URL}api`;
+const iconBySlug = {
+  "benefits-support": HeartPulse,
+  "tax-payments": CreditCard,
+  "identity-documents": IdCard,
+  "housing-local-services": House,
+  "health-care": HeartPulse,
+  "work-retirement": BriefcaseBusiness,
+};
+const statusLabels = {
+  draft: "Draft",
+  in_review: "In review",
+  needs_resubmission: "Action needed",
+  issued: "Completed",
+  rejected: "Rejected",
+  withdrawn: "Withdrawn",
+};
+const roleLabels = {
+  intake_officer: "Intake officer",
+  case_officer: "Case officer",
+  approving_officer: "Approving officer",
+};
+
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_ROOT}${path}`, {
+    credentials: "same-origin",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (response.status === 204) return null;
+  const contentType = response.headers.get("content-type") || "";
+  const result = contentType.includes("application/json") ? await response.json() : null;
+  if (!response.ok) throw new Error(result?.error?.message || `Request failed (${response.status}).`);
+  return result;
+}
+
+function displayDate(value) {
+  if (!value) return "Not yet submitted";
+  return new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function displayStatus(status) {
+  return statusLabels[status] || status.replaceAll("_", " ");
+}
+
+function serviceIcon(slug) {
+  return iconBySlug[slug] || FileText;
+}
+
+function App() {
+  const [services, setServices] = useState([]);
+  const [user, setUser] = useState(null);
+  const [applications, setApplications] = useState([]);
+  const [view, setView] = useState("home");
+  const [query, setQuery] = useState("");
+  const [activeDialog, setActiveDialog] = useState(null);
+  const [accountMode, setAccountMode] = useState("signin");
+  const [pendingService, setPendingService] = useState(null);
+  const [dialogError, setDialogError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [searchSubmitted, setSearchSubmitted] = useState(false);
+  const [decisionNote, setDecisionNote] = useState("");
+  const dialogRef = useRef(null);
+
+  const filteredServices = services.filter((service) => {
+    const text = `${service.name} ${service.description} ${service.fields.map((field) => field.label).join(" ")}`;
+    return text.toLowerCase().includes(query.trim().toLowerCase());
+  });
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiRequest("/services"),
+      apiRequest("/auth/me").catch(() => null),
+    ]).then(([catalog, session]) => {
+      if (!active) return;
+      setServices(catalog);
+      if (session?.user) {
+        setUser(session.user);
+        setView("dashboard");
+      }
+    }).catch((error) => {
+      if (active) setNotice(error.message);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (activeDialog && !dialog.open) dialog.showModal();
+    if (!activeDialog && dialog.open) dialog.close();
+  }, [activeDialog]);
+
+  useEffect(() => {
+    if (!user) {
+      setApplications([]);
+      return undefined;
+    }
+    let active = true;
+    const endpoint = user.accountType === "officer" ? "/officer/queue" : "/applications";
+    apiRequest(endpoint).then((result) => {
+      if (active) setApplications(result.applications);
+    }).catch((error) => {
+      if (active) setNotice(error.message);
+    });
+    return () => { active = false; };
+  }, [user, refreshVersion]);
+
+  useEffect(() => {
+    const applicationId = activeDialog?.type === "detail" ? activeDialog.application.id : null;
+    if (!user || !applicationId) return undefined;
+    const stream = new EventSource(`${API_ROOT}/applications/${applicationId}/events/stream`, { withCredentials: true });
+    const refresh = async () => {
+      try {
+        const result = await apiRequest(`/applications/${applicationId}`);
+        setActiveDialog((current) => current?.type === "detail" && current.application.id === applicationId
+          ? { ...current, application: result.application }
+          : current);
+        setRefreshVersion((version) => version + 1);
+      } catch (error) {
+        setNotice(error.message);
+      }
+    };
+    stream.addEventListener("application.update", refresh);
+    return () => stream.close();
+  }, [user, activeDialog?.type, activeDialog?.application?.id]);
+
+  function openAccount(mode = "signin") {
+    setAccountMode(mode);
+    setDialogError("");
+    setActiveDialog({ type: "account" });
+  }
+
+  function closeDialog() {
+    if (dialogRef.current?.open) dialogRef.current.close();
+    setActiveDialog(null);
+    setDialogError("");
+    setDecisionNote("");
+  }
+
+  function startApplication(service) {
+    setDialogError("");
+    if (!user) {
+      setPendingService(service);
+      openAccount("register");
+      return;
+    }
+    if (user.accountType !== "citizen") {
+      setNotice("Sign in with a citizen account to submit an application.");
+      return;
+    }
+    setActiveDialog({ type: "application", service, formData: {}, mode: "new" });
+  }
+
+  async function handleAccountSubmit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setDialogError("");
+    const form = new FormData(event.currentTarget);
+    const registering = accountMode === "register";
+    try {
+      const result = await apiRequest(registering ? "/auth/register" : "/auth/login", {
+        method: "POST",
+        body: registering
+          ? { displayName: form.get("displayName"), email: form.get("email"), password: form.get("password") }
+          : { email: form.get("email"), password: form.get("password") },
+      });
+      setUser(result.user);
+      setView("dashboard");
+      setRefreshVersion((version) => version + 1);
+      setNotice(`Signed in as ${result.user.displayName}.`);
+      if (pendingService && result.user.accountType === "citizen") {
+        setActiveDialog({ type: "application", service: pendingService, formData: {}, mode: "new" });
+        setPendingService(null);
+      } else {
+        setPendingService(null);
+        closeDialog();
+      }
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    try {
+      await apiRequest("/auth/logout", { method: "POST" });
+    } finally {
+      setUser(null);
+      setApplications([]);
+      setView("home");
+      setNotice("You have signed out.");
+    }
+  }
+
+  async function loadApplication(applicationId) {
+    const result = await apiRequest(`/applications/${applicationId}`);
+    setActiveDialog({ type: "detail", application: result.application });
+    setDialogError("");
+    setDecisionNote("");
+  }
+
+  async function handleApplicationSubmit(event) {
+    event.preventDefault();
+    if (!activeDialog?.service) return;
+    setBusy(true);
+    setDialogError("");
+    const formData = activeDialog.formData || {};
+    try {
+      let applicationId = activeDialog.applicationId;
+      if (activeDialog.mode === "resubmit") {
+        await apiRequest(`/applications/${applicationId}/resubmit`, { method: "POST", body: { formData } });
+      } else {
+        if (applicationId) {
+          await apiRequest(`/applications/${applicationId}`, { method: "PATCH", body: { formData } });
+        } else {
+          const draft = await apiRequest("/applications", {
+            method: "POST",
+            body: { serviceSlug: activeDialog.service.slug, formData },
+          });
+          applicationId = draft.id;
+          setActiveDialog((current) => ({ ...current, applicationId }));
+        }
+        await apiRequest(`/applications/${applicationId}/submit`, { method: "POST", body: {} });
+      }
+      closeDialog();
+      setView("dashboard");
+      setRefreshVersion((version) => version + 1);
+      setNotice("Your application has been submitted and assigned for review.");
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function withdrawApplication(applicationId) {
+    setBusy(true);
+    try {
+      await apiRequest(`/applications/${applicationId}/withdraw`, { method: "POST", body: {} });
+      await loadApplication(applicationId);
+      setRefreshVersion((version) => version + 1);
+      setNotice("Application withdrawn.");
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitOfficerDecision(decision) {
+    if (!activeDialog?.application) return;
+    setBusy(true);
+    setDialogError("");
+    try {
+      await apiRequest(`/officer/applications/${activeDialog.application.id}/decision`, {
+        method: "POST",
+        body: { decision, note: decisionNote },
+      });
+      await loadApplication(activeDialog.application.id);
+      setRefreshVersion((version) => version + 1);
+      setNotice("Review decision recorded.");
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadCertificate(applicationId) {
+    setBusy(true);
+    try {
+      const response = await fetch(`${API_ROOT}/applications/${applicationId}/certificate`, { credentials: "same-origin" });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.error?.message || "Could not download the certificate.");
+      }
+      const file = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = file;
+      link.download = `${activeDialog.application.certificate.certificateNumber}.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(file);
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleSearch(event) {
+    event.preventDefault();
+    setSearchSubmitted(true);
+    document.getElementById("services")?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  const isOfficer = user?.accountType === "officer";
+  const activeService = activeDialog?.service;
+  const activeApplication = activeDialog?.type === "detail" ? activeDialog.application : null;
+
+  return (
+    <div className="site-shell">
+      <div className="utility-bar">
+        <div className="utility-inner">
+          <span><ShieldCheck size={15} aria-hidden="true" /> Official public service portal</span>
+          <a href="#help">Help and contact <ExternalLink size={13} aria-hidden="true" /></a>
+        </div>
+      </div>
+
+      <header className="site-header">
+        <button className="brand portal-brand" type="button" onClick={() => { setView("home"); setMenuOpen(false); }} aria-label="Civic Services home">
+          <span className="brand-mark"><Landmark size={23} strokeWidth={1.8} aria-hidden="true" /></span>
+          <span className="brand-copy"><strong>Civic Services</strong><small>Public services, made simpler</small></span>
+        </button>
+        <button className="menu-toggle" type="button" aria-expanded={menuOpen} aria-label={menuOpen ? "Close navigation" : "Open navigation"} onClick={() => setMenuOpen(!menuOpen)}>
+          {menuOpen ? <X size={21} /> : <Menu size={21} />}
+        </button>
+        <nav className={`main-nav${menuOpen ? " is-open" : ""}`} aria-label="Main navigation">
+          <button type="button" onClick={() => { setView("home"); setMenuOpen(false); }}>Services</button>
+          {user && <button type="button" onClick={() => { setView("dashboard"); setMenuOpen(false); }}>{isOfficer ? "Review queue" : "My applications"}</button>}
+          <a href="#help" onClick={() => setMenuOpen(false)}>Help</a>
+          {user ? (
+            <>
+              <span className="header-user"><UserRound size={15} aria-hidden="true" /> {user.displayName}</span>
+              <button className="sign-in-button" type="button" onClick={signOut}><LogOut size={15} aria-hidden="true" /> Sign out</button>
+            </>
+          ) : (
+            <button className="sign-in-button" type="button" onClick={() => openAccount("signin")}><LockKeyhole size={16} aria-hidden="true" /> Sign in</button>
+          )}
+        </nav>
+      </header>
+
+      {notice && <div className="portal-notice" role="status"><span>{notice}</span><button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} /></button></div>}
+
+      <main id="top">
+        {view === "home" ? (
+          <>
+            <section className="hero" aria-labelledby="hero-title">
+              <div className="hero-inner">
+                <div className="hero-copy">
+                  <p className="eyebrow"><span className="eyebrow-dot" /> YOUR GOVERNMENT, IN ONE PLACE</p>
+                  <h1 id="hero-title">Public services,<br />made <em>simpler.</em></h1>
+                  <p className="hero-description">Find the information and services you need, all together in one trusted place.</p>
+                  <form className="search-form" role="search" onSubmit={handleSearch}>
+                    <Search size={20} aria-hidden="true" />
+                    <label className="visually-hidden" htmlFor="service-search">Search public services</label>
+                    <input id="service-search" type="search" placeholder="What do you need help with?" value={query} onChange={(event) => { setQuery(event.target.value); setSearchSubmitted(false); }} />
+                    <button type="submit" aria-label="Search services"><ArrowRight size={19} /></button>
+                  </form>
+                  <p className="search-hint">Try “housing”, “tax”, or “documents”</p>
+                </div>
+                <aside className="account-prompt" aria-label="Online account">
+                  <div className="account-prompt-icon"><ShieldCheck size={24} aria-hidden="true" /></div>
+                  <p className="account-prompt-label">YOUR ONLINE ACCOUNT</p>
+                  <h2>{user ? "Your services, all together." : "One secure place for your services."}</h2>
+                  <p>{user ? "Track applications and manage your services." : "Sign in to keep track of applications and manage your details."}</p>
+                  <button type="button" className="account-prompt-link" onClick={() => user ? setView("dashboard") : openAccount("register")}>
+                    {user ? "Open your dashboard" : "Create your account"} <ArrowRight size={17} aria-hidden="true" />
+                  </button>
+                </aside>
+              </div>
+            </section>
+
+            <section className="popular-section content-width" id="popular" aria-labelledby="popular-title">
+              <div className="section-heading compact-heading"><div><p className="eyebrow">A GOOD PLACE TO START</p><h2 id="popular-title">Popular tasks</h2></div></div>
+              <div className="popular-list">
+                {[
+                  { title: "Track an application", icon: FileText, action: () => user ? setView("dashboard") : openAccount("signin") },
+                  { title: "Make a payment", icon: CreditCard, action: () => setNotice("All currently available services have no application fee.") },
+                  { title: "Book an appointment", icon: CalendarDays, action: () => setNotice("Appointment booking is not available for these services yet.") },
+                ].map(({ title, icon: Icon, action }) => (
+                  <button className="popular-task" type="button" key={title} onClick={action}>
+                    <span className="popular-task-icon"><Icon size={19} aria-hidden="true" /></span><span>{title}</span><ArrowRight className="popular-task-arrow" size={17} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="services-section" id="services" aria-labelledby="services-title">
+              <div className="content-width">
+                <div className="section-heading">
+                  <div><p className="eyebrow">EXPLORE BY TOPIC</p><h2 id="services-title">Services for every part of life</h2></div>
+                  <p className="section-intro">Browse by topic to find guidance, support, and the next step you need.</p>
+                </div>
+                {searchSubmitted && query.trim() && <p className="results-label" aria-live="polite">{filteredServices.length} {filteredServices.length === 1 ? "topic" : "topics"} found for “{query.trim()}”</p>}
+                <div className="service-grid" aria-live="polite">
+                  {filteredServices.map((service) => {
+                    const Icon = serviceIcon(service.slug);
+                    return (
+                      <button className="service-card" type="button" key={service.id} onClick={() => setActiveDialog({ type: "service", service })}>
+                        <span className="service-icon"><Icon size={22} strokeWidth={1.8} aria-hidden="true" /></span>
+                        <span className="service-title">{service.name}</span>
+                        <span className="service-description">{service.description}</span>
+                        <span className="service-card-link">Explore and apply <ArrowRight size={16} aria-hidden="true" /></span>
+                        <span className="service-fee">No fee</span>
+                      </button>
+                    );
+                  })}
+                  {filteredServices.length === 0 && <div className="empty-results"><Search size={23} aria-hidden="true" /><h3>No matching topics yet</h3><p>Try a broader search, or browse all services.</p><button type="button" onClick={() => { setQuery(""); setSearchSubmitted(false); }}>Clear search</button></div>}
+                  {services.length === 0 && <div className="empty-results"><Clock3 size={23} aria-hidden="true" /><h3>Loading services</h3><p>The catalog will appear when the service is available.</p></div>}
+                </div>
+              </div>
+            </section>
+          </>
+        ) : (
+          <section className="dashboard-section content-width" aria-labelledby="dashboard-title">
+            <button type="button" className="back-link" onClick={() => setView("home")}><ArrowLeft size={16} /> Back to services</button>
+            <div className="dashboard-heading">
+              <div><p className="eyebrow">{isOfficer ? roleLabels[user.officerRole] || "OFFICER WORKSPACE" : "CITIZEN ACCOUNT"}</p><h1 id="dashboard-title">{isOfficer ? "Review queue" : "Your applications"}</h1><p>{isOfficer ? "Applications currently assigned to you." : "See each application, its progress, and any action needed."}</p></div>
+              {!isOfficer && <button className="primary-button dashboard-new" type="button" onClick={() => setView("home")}><FileText size={17} /> Find a service <ArrowRight size={16} /></button>}
+            </div>
+            <div className="dashboard-summary" aria-label="Application counts">
+              <div><span className="summary-number">{applications.length}</span><span>{isOfficer ? "Assigned to you" : "Total applications"}</span></div>
+              <div><span className="summary-number">{applications.filter((item) => item.status === "in_review").length}</span><span>In review</span></div>
+              <div><span className="summary-number">{applications.filter((item) => item.status === "needs_resubmission").length}</span><span>Action needed</span></div>
+            </div>
+            {applications.length ? (
+              <div className="application-list">
+                {applications.map((application) => {
+                  const Icon = serviceIcon(application.service_slug);
+                  return (
+                    <button className="application-row" type="button" key={application.id} onClick={() => loadApplication(application.id).catch((error) => setNotice(error.message))}>
+                      <span className="application-row-icon"><Icon size={20} aria-hidden="true" /></span>
+                      <span className="application-row-main"><strong>{application.service_name}</strong><small>{application.reference_number}{isOfficer ? ` · ${application.citizen_name}` : ""}</small></span>
+                      <span className="application-row-progress">{application.current_step_title || "Not submitted"}<small>Updated {displayDate(application.updated_at)}</small></span>
+                      <span className={`status-pill status-${application.status}`}>{displayStatus(application.status)}</span>
+                      <ArrowRight className="application-row-arrow" size={17} aria-hidden="true" />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="dashboard-empty"><span><FileText size={23} aria-hidden="true" /></span><h2>{isOfficer ? "Your queue is clear" : "No applications yet"}</h2><p>{isOfficer ? "New work will appear here when an application is assigned to your role." : "Choose a service to begin an application. You can return here to track it."}</p>{!isOfficer && <button className="text-action" type="button" onClick={() => setView("home")}>Browse services <ArrowRight size={16} /></button>}</div>
+            )}
+          </section>
+        )}
+
+        <section className="help-band" id="help" aria-labelledby="help-title"><div className="content-width help-inner"><div className="help-icon"><Mail size={21} aria-hidden="true" /></div><div><p className="eyebrow">HERE TO HELP</p><h2 id="help-title">Not sure where to begin?</h2><p>Our service guide can help you find the right information.</p></div><a href="#services" onClick={() => setView("home")}>Browse the service guide <ArrowRight size={17} aria-hidden="true" /></a></div></section>
+      </main>
+
+      <footer className="site-footer"><div className="content-width footer-inner"><a className="footer-brand" href="#top"><Landmark size={19} aria-hidden="true" /> Civic Services</a><p>Accessible public services for everyone.</p><a href="#help">Accessibility <span aria-hidden="true">·</span> Privacy <span aria-hidden="true">·</span> Contact</a></div></footer>
+
+      <dialog className={`portal-dialog${activeDialog?.type === "detail" || activeDialog?.type === "application" ? " portal-dialog-wide" : ""}`} ref={dialogRef} onCancel={() => setActiveDialog(null)} onClose={() => setActiveDialog(null)} onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}>
+        <button className="dialog-close" type="button" aria-label="Close dialog" onClick={closeDialog}><X size={20} /></button>
+        {activeDialog?.type === "account" && (
+          <div className="dialog-content">
+            <span className="dialog-icon"><LockKeyhole size={21} aria-hidden="true" /></span>
+            <p className="eyebrow">CIVIC SERVICES ACCOUNT</p>
+            <h2>{accountMode === "signin" ? "Welcome back" : "Create your account"}</h2>
+            <p className="dialog-description">{accountMode === "signin" ? "Sign in to manage your services securely." : "Create a citizen account to save and track applications."}</p>
+            <form className="account-form" onSubmit={handleAccountSubmit}>
+              {accountMode === "register" && <><label htmlFor="account-name">Full name</label><span className="input-wrap"><UserRound size={17} aria-hidden="true" /><input id="account-name" name="displayName" autoComplete="name" minLength={2} maxLength={120} required autoFocus /></span></>}
+              <label htmlFor="account-email">Email address</label><span className="input-wrap"><Mail size={17} aria-hidden="true" /><input id="account-email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required autoFocus={accountMode === "signin"} /></span>
+              <label htmlFor="account-password">Password</label><span className="input-wrap"><LockKeyhole size={17} aria-hidden="true" /><input id="account-password" name="password" type="password" placeholder="At least 12 characters" autoComplete={accountMode === "signin" ? "current-password" : "new-password"} minLength={accountMode === "signin" ? 1 : 12} required /></span>
+              <button className="primary-button dialog-primary" type="submit" disabled={busy}>{busy ? "Please wait..." : accountMode === "signin" ? "Sign in" : "Create account"} <ArrowRight size={17} aria-hidden="true" /></button>
+              {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+            </form>
+            <p className="account-switch">{accountMode === "signin" ? "New to Civic Services?" : "Already have an account?"} <button type="button" onClick={() => { setAccountMode(accountMode === "signin" ? "register" : "signin"); setDialogError(""); }}> {accountMode === "signin" ? "Create an account" : "Sign in"}</button></p>
+            <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Passwords are securely hashed</p>
+          </div>
+        )}
+        {activeDialog?.type === "service" && (
+          <div className="dialog-content">
+            <span className="dialog-icon">{React.createElement(serviceIcon(activeDialog.service.slug), { size: 22, "aria-hidden": true })}</span>
+            <p className="eyebrow">SERVICE GUIDE</p><h2 id="dialog-title">{activeDialog.service.name}</h2><p className="dialog-description">{activeDialog.service.description}</p>
+            <div className="service-dialog-meta"><span><CreditCard size={15} /> No application fee</span><span><Clock3 size={15} /> Track every review step</span></div>
+            <ul className="service-task-list">{activeDialog.service.fields.map((field) => <li key={field.key}><CheckCircle2 size={17} aria-hidden="true" /> {field.label}</li>)}</ul>
+            <button type="button" className="primary-button dialog-primary" onClick={() => startApplication(activeDialog.service)}>Start application <ArrowRight size={17} aria-hidden="true" /></button>
+            <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Your details are visible only to you and assigned officers</p>
+          </div>
+        )}
+        {activeDialog?.type === "application" && activeService && (
+          <div className="dialog-content">
+            <span className="dialog-icon"><FileText size={21} aria-hidden="true" /></span>
+            <p className="eyebrow">{activeDialog.mode === "resubmit" ? "UPDATE YOUR APPLICATION" : "NEW APPLICATION · NO FEE"}</p>
+            <h2 id="dialog-title">{activeService.name}</h2>
+            <p className="dialog-description">{activeDialog.mode === "resubmit" ? "Update the requested information and return it to your assigned officer." : "Complete the form to submit your application for review."}</p>
+            <form className="application-form" onSubmit={handleApplicationSubmit}>
+              {activeService.fields.map((field) => (
+                <label className="form-field" key={field.key} htmlFor={`field-${field.key}`}>
+                  <span>{field.label}{field.required && <b aria-hidden="true"> *</b>}</span>
+                  {field.type === "select" ? (
+                    <select id={`field-${field.key}`} required={field.required} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))}>
+                      <option value="">Choose an option</option>{field.options.map((option) => <option value={option} key={option}>{option}</option>)}
+                    </select>
+                  ) : field.type === "textarea" ? (
+                    <textarea id={`field-${field.key}`} rows="4" required={field.required} maxLength={field.maxLength} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))} />
+                  ) : (
+                    <input id={`field-${field.key}`} type={field.type === "number" ? "number" : "text"} required={field.required} min={field.min} max={field.max} maxLength={field.maxLength} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))} />
+                  )}
+                </label>
+              ))}
+              <div className="fee-notice"><CheckCircle2 size={17} aria-hidden="true" /> There is no fee for this application.</div>
+              {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+              <div className="dialog-actions"><button className="secondary-button" type="button" onClick={closeDialog}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy ? "Submitting..." : activeDialog.mode === "resubmit" ? "Resubmit application" : "Submit application"} <ArrowRight size={17} aria-hidden="true" /></button></div>
+            </form>
+          </div>
+        )}
+        {activeApplication && (
+          <div className="dialog-content application-detail">
+            <span className="dialog-icon"><FileText size={21} aria-hidden="true" /></span>
+            <p className="eyebrow">APPLICATION {activeApplication.referenceNumber}</p>
+            <h2 id="dialog-title">{activeApplication.serviceName}</h2>
+            <div className="detail-summary"><span className={`status-pill status-${activeApplication.status}`}>{displayStatus(activeApplication.status)}</span><span>Updated {displayDate(activeApplication.updatedAt)}</span></div>
+            {activeApplication.status === "needs_resubmission" && user?.accountType === "citizen" && <div className="action-needed"><CircleAlert size={18} /><div><strong>More information needed</strong><p>{[...activeApplication.events].reverse().find((event) => event.type === "changes_requested")?.metadata?.note || "Update the requested information below."}</p></div></div>}
+            <div className="detail-columns"><section><h3>Application details</h3><dl className="application-data">{activeApplication.fields.map((field) => <div key={field.key}><dt>{field.label}</dt><dd>{activeApplication.formData[field.key] || "Not provided"}</dd></div>)}</dl></section><section><h3>Review progress</h3><ol className="review-timeline">{activeApplication.steps.length ? activeApplication.steps.map((step) => <li className={`timeline-step timeline-${step.state}`} key={step.id}><span className="timeline-marker">{step.state === "approved" ? <CheckCircle2 size={17} /> : step.state === "in_review" ? <Clock3 size={17} /> : <span>{step.position}</span>}</span><div><strong>{step.title}</strong><small>{roleLabels[step.officerRole] || step.officerRole}{step.officerName ? ` · ${step.officerName}` : ""}</small>{step.state === "needs_resubmission" && step.decisionNote && <p>{step.decisionNote}</p>}</div><span className="timeline-state">{displayStatus(step.state)}</span></li>) : <li className="timeline-step"><span className="timeline-marker"><span>1</span></span><div><strong>Draft</strong><small>Submit this application to begin review.</small></div></li>}</ol></section></div>
+            <section className="event-history"><h3>Activity</h3><ol>{activeApplication.events.map((event) => <li key={event.id}><span className="event-dot" /><div><p>{event.message}</p><small>{displayDate(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}</small></div></li>)}</ol></section>
+            {activeApplication.certificate && <div className="certificate-panel"><BadgeCheck size={21} /><div><strong>Certificate issued</strong><small>{activeApplication.certificate.certificateNumber}</small></div><button type="button" className="icon-text-button" onClick={() => downloadCertificate(activeApplication.id)} disabled={busy}><Download size={16} /> Download PDF</button></div>}
+            {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+            <div className="dialog-actions detail-actions">
+              {user?.accountType === "citizen" && activeApplication.status === "needs_resubmission" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "application", mode: "resubmit", applicationId: activeApplication.id, service: { slug: activeApplication.serviceSlug, name: activeApplication.serviceName, fields: activeApplication.fields }, formData: activeApplication.formData }); }}>Update and resubmit <ArrowRight size={16} /></button>}
+              {user?.accountType === "citizen" && !["issued", "rejected", "withdrawn"].includes(activeApplication.status) && <button className="secondary-button danger-button" type="button" onClick={() => withdrawApplication(activeApplication.id)} disabled={busy}>Withdraw application</button>}
+              {user?.accountType === "officer" && activeApplication.status === "in_review" && (
+                <div className="officer-decision">
+                  <label htmlFor="decision-note">Note for the applicant or next officer</label><textarea id="decision-note" rows="2" maxLength="2000" value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} placeholder="Required for a rejection or change request; optional for approval." />
+                  <div className="officer-actions"><button type="button" className="secondary-button danger-button" onClick={() => submitOfficerDecision("reject")} disabled={busy}>Reject</button><button type="button" className="secondary-button" onClick={() => submitOfficerDecision("request_changes")} disabled={busy}>Request changes</button>{activeApplication.steps.find((step) => step.state === "in_review")?.position > 1 && <button type="button" className="secondary-button" onClick={() => submitOfficerDecision("return_to_previous")} disabled={busy}>Return to previous officer</button>}<button type="button" className="primary-button" onClick={() => submitOfficerDecision("approve")} disabled={busy}>Approve step <ArrowRight size={16} /></button></div>
+                </div>
+              )}
+            </div>
+            <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Changes are recorded in the application activity history</p>
+          </div>
+        )}
+      </dialog>
+    </div>
+  );
+}
+
+export default App;

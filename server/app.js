@@ -283,6 +283,7 @@ api.get("/applications/:id", authenticate, async (req, res) => {
       citizenId: application.citizen_id,
       serviceSlug: application.service_slug,
       serviceName: application.service_name,
+      fields: parseJson(application.form_fields),
       status: application.status,
       formData: parseJson(application.form_data),
       feeCents: application.fee_cents,

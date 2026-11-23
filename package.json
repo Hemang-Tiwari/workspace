@@ -10,6 +10,7 @@
     "start": "node server/index.js",
     "db:migrate": "node server/migrate.js",
     "db:seed": "node server/seed.js",
+    "workflow:publish": "node server/configure-workflow.js",
     "create:officer": "node server/create-officer.js",
     "test:unit": "node --test server/workflow.test.js",
     "test:integration": "node --test server/integration.test.js",
