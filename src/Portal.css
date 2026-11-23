@@ -29,6 +29,7 @@
 .status-pill { display: inline-flex; align-items: center; justify-content: center; min-height: 23px; padding: 3px 9px; color: #53665e; background: #edf1ee; border-radius: 20px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .status-in_review { color: #315b4b; background: #e4f0e9; }
 .status-needs_resubmission { color: #78551e; background: #f7efdF; }
+.status-payment_failed { color: #805525; background: #f5ead5; }
 .status-issued { color: #245c50; background: #dceee4; }
 .status-rejected { color: #8b3c37; background: #f6e8e5; }
 .status-withdrawn { color: #717a75; background: #eceeec; }
@@ -94,6 +95,37 @@
 .officer-decision textarea { min-height: 64px; background: #fff; }
 .officer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .detail-actions { flex-wrap: wrap; }
+.payment-order-summary { display: grid; grid-template-columns: 39px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 4px 0 12px; padding: 14px; background: #f5f7f5; border: 1px solid var(--line); border-radius: 4px; }
+.payment-order-icon { display: grid; width: 37px; height: 37px; place-items: center; color: var(--green); background: #e3f0e8; border-radius: 4px; }
+.payment-order-summary > span:nth-child(2) { display: grid; gap: 4px; min-width: 0; }
+.payment-order-summary strong { overflow: hidden; color: #344840; font-family: Georgia, "Times New Roman", serif; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.payment-order-summary small { color: #7a8982; font-size: 10px; }
+.payment-order-summary > b { color: #244e40; font-family: Georgia, "Times New Roman", serif; font-size: 20px; font-weight: 600; }
+.sandbox-gateway-note { display: flex; align-items: center; gap: 9px; margin-bottom: 16px; padding: 10px 12px; color: #446358; background: #eaf3ef; border-radius: 3px; font-size: 11px; font-weight: 700; }
+.sandbox-gateway-note > svg { flex: 0 0 auto; color: var(--green); }
+.sandbox-gateway-note span { display: grid; gap: 3px; }
+.sandbox-gateway-note small { color: #718179; font-size: 9px; font-weight: 400; }
+.payment-outcomes { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 16px; }
+.payment-outcomes > button { min-height: 46px; }
+.payment-success { background: #245c50; }
+.payment-failure { color: #805525; border-color: #dfc79e; }
+.payment-failure:hover { color: #704514; background: #fbf5e9; border-color: #cba96b; }
+.payment-result { display: flex; align-items: flex-start; gap: 10px; margin: 13px 0; padding: 12px; border-left: 3px solid #bd8540; background: #faf3e6; color: #74521c; }
+.payment-result > svg { flex: 0 0 auto; margin-top: 1px; }
+.payment-result > span { display: grid; gap: 5px; }
+.payment-result strong { font-size: 11px; }
+.payment-result small { color: #796a4d; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.payment-history { padding: 16px 0 6px; border-top: 1px solid var(--line); }
+.payment-history h3 { margin: 0 0 11px; color: #344840; font-family: Georgia, "Times New Roman", serif; font-size: 15px; font-weight: 600; }
+.payment-history ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.payment-history li { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 9px 10px; background: #f5f7f5; border-radius: 3px; }
+.payment-attempt-mark { display: grid; width: 23px; height: 23px; place-items: center; border-radius: 50%; }
+.payment-attempt-success { color: #245c50; background: #dceee4; }
+.payment-attempt-failure { color: #865c26; background: #f5ead5; }
+.payment-history li > span:nth-child(2) { display: grid; gap: 3px; min-width: 0; }
+.payment-history strong { color: #43574f; font-size: 10px; }
+.payment-history small { overflow: hidden; color: #7c8983; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.payment-history b { color: #42584f; font-size: 10px; }
 
 @media (max-width: 760px) {
   .header-user { padding: 12px 0; }
@@ -121,4 +153,5 @@
   .dialog-actions .primary-button, .dialog-actions .secondary-button { min-height: 38px; padding-inline: 10px; font-size: 10px; }
   .certificate-panel { flex-wrap: wrap; }
   .certificate-panel .icon-text-button { width: 100%; margin-left: 31px; }
+  .payment-outcomes { grid-template-columns: 1fr; }
 }

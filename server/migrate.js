@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { pool } from "./db.js";
@@ -11,7 +12,31 @@ try {
   } finally {
     connection.release();
   }
-  console.log(`Applied ${statements.length} idempotent schema statements.`);
+
+  const migrationDirectory = new URL("./migrations/", import.meta.url);
+  const migrations = (await readdir(migrationDirectory)).filter((file) => file.endsWith(".sql")).sort();
+  for (const file of migrations) {
+    const version = file.slice(0, -4);
+    const [[applied]] = await pool.execute("SELECT version FROM schema_migrations WHERE version = ?", [version]);
+    if (applied) continue;
+
+    const migration = await readFile(fileURLToPath(new URL(file, migrationDirectory)), "utf8");
+    const migrationStatements = migration.split(/;\s*(?:\r?\n|$)/).map((statement) => statement.trim()).filter(Boolean);
+    const migrationConnection = await pool.getConnection();
+    try {
+      await migrationConnection.beginTransaction();
+      for (const statement of migrationStatements) await migrationConnection.query(statement);
+      await migrationConnection.execute("INSERT INTO schema_migrations (version) VALUES (?)", [version]);
+      await migrationConnection.commit();
+      console.log(`Applied database migration ${version}.`);
+    } catch (error) {
+      await migrationConnection.rollback();
+      throw error;
+    } finally {
+      migrationConnection.release();
+    }
+  }
+  console.log(`Ensured ${statements.length} base schema statements.`);
 } catch (error) {
   console.error("Database migration failed:", error.message);
   process.exitCode = 1;

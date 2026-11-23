@@ -53,7 +53,7 @@ WORKFLOW_STEPS_JSON='[{"title":"Initial review","officerRole":"intake_officer"},
 npm run workflow:publish
 ```
 
-All seeded service fees are zero. Submissions create a waived payment-ledger record; no payment-provider charge is attempted. A real payment gateway requires a provider account, credentials, webhook verification, and reconciliation work. Certificates in this environment are generated portal records and PDFs; their legal validity depends on the issuing authority and applicable rules.
+All seeded service fees are zero. In development, the sandbox proxy lets a citizen select a simulated success or failure; both outcomes are logged with attempt references, and a failure can be retried. No payment-provider charge is attempted. Sandbox mode is disabled in production. A real payment gateway requires a provider account, credentials, webhook verification, and reconciliation work. Certificates in this environment are generated portal records and PDFs; their legal validity depends on the issuing authority and applicable rules.
 
 Run checks with `npm run test:unit`, `npm run test:integration`, and `npm run build`. The integration test uses the configured MySQL database and removes its temporary records.
 

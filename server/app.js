@@ -272,6 +272,11 @@ api.get("/applications/:id", authenticate, async (req, res) => {
      WHERE event.application_id = ? ORDER BY event.id`,
     [application.id],
   );
+  const [paymentAttempts] = await pool.execute(
+    `SELECT attempt_number, amount_cents, currency, outcome, provider, provider_reference, created_at
+     FROM payment_attempts WHERE application_id = ? ORDER BY attempt_number`,
+    [application.id],
+  );
   const [[certificate]] = await pool.execute(
     "SELECT certificate_number, verification_code, issued_at FROM certificates WHERE application_id = ?",
     [application.id],
@@ -313,6 +318,15 @@ api.get("/applications/:id", authenticate, async (req, res) => {
         actorName: event.actor_name,
         createdAt: event.created_at,
       })),
+      paymentAttempts: paymentAttempts.map((attempt) => ({
+        attemptNumber: attempt.attempt_number,
+        amountCents: attempt.amount_cents,
+        currency: attempt.currency,
+        outcome: attempt.outcome,
+        provider: attempt.provider,
+        providerReference: attempt.provider_reference,
+        createdAt: attempt.created_at,
+      })),
       certificate: certificate ? {
         certificateNumber: certificate.certificate_number,
         verificationCode: certificate.verification_code,
@@ -337,8 +351,10 @@ api.patch("/applications/:id", authenticate, requireAccountType("citizen"), asyn
   res.json({ id: application.id, status: "draft", formData: normalized });
 });
 
-api.post("/applications/:id/submit", authenticate, requireAccountType("citizen"), async (req, res) => {
-  res.json(await submitApplication(req.params.id, req.user.id));
+api.post("/applications/:id/payments/simulate", authenticate, requireAccountType("citizen"), async (req, res) => {
+  if (config.paymentMode !== "sandbox") throw new ApiError(503, "PAYMENT_SIMULATION_DISABLED", "Sandbox payment simulation is not enabled in this environment.");
+  const input = parseBody(z.object({ outcome: z.enum(["success", "failure"]) }), req.body);
+  res.json(await submitApplication(req.params.id, req.user.id, input.outcome));
 });
 
 api.post("/applications/:id/resubmit", authenticate, requireAccountType("citizen"), async (req, res) => {

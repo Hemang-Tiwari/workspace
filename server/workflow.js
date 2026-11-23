@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { inTransaction } from "./db.js";
 import { publishApplicationEvent } from "./events.js";
+import { sandboxPaymentGateway } from "./payment-gateway.js";
 
 export class ApiError extends Error {
   constructor(status, code, message) {
@@ -94,7 +95,7 @@ function publish(events) {
   for (const event of events) publishApplicationEvent(event);
 }
 
-export async function submitApplication(applicationId, citizenId) {
+export async function submitApplication(applicationId, citizenId, requestedOutcome) {
   const events = [];
   const result = await inTransaction(async (connection) => {
     const [[application]] = await connection.execute(
@@ -104,12 +105,61 @@ export async function submitApplication(applicationId, citizenId) {
       [applicationId, citizenId],
     );
     if (!application) throw new ApiError(404, "APPLICATION_NOT_FOUND", "Application not found.");
-    if (application.status !== "draft") throw new ApiError(409, "INVALID_STATE", "Only a draft can be submitted.");
+    if (!["draft", "payment_failed"].includes(application.status)) throw new ApiError(409, "INVALID_STATE", "Only a draft or failed payment can be retried.");
 
     const fields = typeof application.form_fields === "string" ? JSON.parse(application.form_fields) : application.form_fields;
     const formData = typeof application.form_data === "string" ? JSON.parse(application.form_data) : application.form_data;
     const normalized = normalizeFormData(fields, formData, true);
-    if (application.fee_cents > 0) throw new ApiError(503, "PAYMENTS_NOT_CONFIGURED", "This service has a fee, but no payment provider is configured.");
+    const gatewayResult = await sandboxPaymentGateway.processPayment({
+      amountCents: application.fee_cents,
+      outcome: requestedOutcome,
+    });
+    const [[attemptCount]] = await connection.execute(
+      "SELECT COALESCE(MAX(attempt_number), 0) AS count FROM payment_attempts WHERE application_id = ?",
+      [applicationId],
+    );
+    const attemptNumber = Number(attemptCount.count) + 1;
+    await connection.execute(
+      `INSERT INTO payment_attempts (id, application_id, attempt_number, amount_cents, currency, outcome, provider, provider_reference)
+       VALUES (?, ?, ?, ?, 'USD', ?, ?, ?)`,
+      [randomUUID(), applicationId, attemptNumber, gatewayResult.amountCents, gatewayResult.outcome, gatewayResult.provider, gatewayResult.providerReference],
+    );
+    await connection.execute(
+      `INSERT INTO payment_records (id, application_id, amount_cents, currency, status, provider, provider_reference)
+       VALUES (?, ?, ?, 'USD', ?, ?, ?)
+       ON DUPLICATE KEY UPDATE amount_cents = VALUES(amount_cents), status = VALUES(status), provider = VALUES(provider), provider_reference = VALUES(provider_reference)`,
+      [randomUUID(), applicationId, gatewayResult.amountCents, gatewayResult.outcome === "success" ? "paid" : "failed", gatewayResult.provider, gatewayResult.providerReference],
+    );
+
+    if (gatewayResult.outcome === "failure") {
+      await connection.execute("UPDATE applications SET status = 'payment_failed' WHERE id = ?", [applicationId]);
+      events.push(await insertApplicationEvent(connection, {
+        applicationId,
+        actorId: citizenId,
+        type: "payment_failed",
+        fromStatus: application.status,
+        toStatus: "payment_failed",
+        message: "Sandbox payment failed. The application was saved and can be retried.",
+        metadata: {
+          attemptNumber,
+          amountCents: gatewayResult.amountCents,
+          provider: gatewayResult.provider,
+          providerReference: gatewayResult.providerReference,
+        },
+      }));
+      return {
+        referenceNumber: application.reference_number,
+        status: "payment_failed",
+        payment: {
+          attemptNumber,
+          amountCents: gatewayResult.amountCents,
+          outcome: gatewayResult.outcome,
+          provider: gatewayResult.provider,
+          providerReference: gatewayResult.providerReference,
+          processedAt: gatewayResult.processedAt,
+        },
+      };
+    }
 
     const [[template]] = await connection.execute(
       "SELECT id FROM workflow_templates WHERE service_id = ? AND is_active = TRUE ORDER BY version DESC LIMIT 1",
@@ -138,11 +188,22 @@ export async function submitApplication(applicationId, citizenId) {
       "UPDATE applications SET form_data = ?, workflow_template_id = ?, current_step_id = ?, status = 'in_review', submitted_at = CURRENT_TIMESTAMP WHERE id = ?",
       [JSON.stringify(normalized), template.id, templateSteps[0].id, applicationId],
     );
-    await connection.execute(
-      `INSERT INTO payment_records (id, application_id, amount_cents, currency, status, provider)
-       VALUES (?, ?, 0, 'USD', 'waived', 'zero-fee')`,
-      [randomUUID(), applicationId],
-    );
+    events.push(await insertApplicationEvent(connection, {
+      applicationId,
+      actorId: citizenId,
+      type: "payment_succeeded",
+      fromStatus: application.status,
+      toStatus: "in_review",
+      message: gatewayResult.amountCents === 0
+        ? "Sandbox payment succeeded for this no-fee service."
+        : "Sandbox payment succeeded.",
+      metadata: {
+        attemptNumber,
+        amountCents: gatewayResult.amountCents,
+        provider: gatewayResult.provider,
+        providerReference: gatewayResult.providerReference,
+      },
+    }));
     events.push(await insertApplicationEvent(connection, {
       applicationId,
       actorId: citizenId,
@@ -150,9 +211,21 @@ export async function submitApplication(applicationId, citizenId) {
       fromStatus: "draft",
       toStatus: "in_review",
       message: "Application submitted and assigned for initial review.",
-      metadata: { referenceNumber: application.reference_number, feeCents: 0 },
+      metadata: { referenceNumber: application.reference_number, feeCents: gatewayResult.amountCents },
     }));
-    return { referenceNumber: application.reference_number, status: "in_review", currentStep: applicationSteps[0].title };
+    return {
+      referenceNumber: application.reference_number,
+      status: "in_review",
+      currentStep: applicationSteps[0].title,
+      payment: {
+        attemptNumber,
+        amountCents: gatewayResult.amountCents,
+        outcome: gatewayResult.outcome,
+        provider: gatewayResult.provider,
+        providerReference: gatewayResult.providerReference,
+        processedAt: gatewayResult.processedAt,
+      },
+    };
   });
   publish(events);
   return result;

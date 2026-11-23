@@ -84,7 +84,26 @@ test("citizen application moves through officer workflow and issues a verifiable
     }));
     applicationId = draft.id;
     assert.equal(draft.status, "draft");
-    requireOk(await request(`/applications/${applicationId}/submit`, { method: "POST", cookie: citizenCookie, body: {} }));
+    const failedPayment = requireOk(await request(`/applications/${applicationId}/payments/simulate`, {
+      method: "POST",
+      cookie: citizenCookie,
+      body: { outcome: "failure" },
+    }));
+    assert.equal(failedPayment.status, "payment_failed");
+    assert.equal(failedPayment.payment.attemptNumber, 1);
+    const failedApplication = requireOk(await request(`/applications/${applicationId}`, { cookie: citizenCookie }));
+    assert.equal(failedApplication.application.status, "payment_failed");
+    assert.equal(failedApplication.application.steps.length, 0);
+    assert.equal(failedApplication.application.paymentAttempts[0].outcome, "failure");
+
+    const successfulPayment = requireOk(await request(`/applications/${applicationId}/payments/simulate`, {
+      method: "POST",
+      cookie: citizenCookie,
+      body: { outcome: "success" },
+    }));
+    assert.equal(successfulPayment.status, "in_review");
+    assert.equal(successfulPayment.payment.attemptNumber, 2);
+    assert.equal(successfulPayment.payment.amountCents, 0);
 
     eventStreamController = new AbortController();
     const streamResponse = await fetch(`${baseUrl}/applications/${applicationId}/events/stream`, {
@@ -117,7 +136,15 @@ test("citizen application moves through officer workflow and issues a verifiable
     await waitForSseText("event: connected");
 
     const [[payment]] = await pool.execute("SELECT amount_cents, status, provider FROM payment_records WHERE application_id = ?", [applicationId]);
-    assert.deepEqual(payment, { amount_cents: 0, status: "waived", provider: "zero-fee" });
+    assert.deepEqual(payment, { amount_cents: 0, status: "paid", provider: "sandbox-proxy" });
+    const [paymentAttempts] = await pool.execute(
+      "SELECT attempt_number, outcome, amount_cents FROM payment_attempts WHERE application_id = ? ORDER BY attempt_number",
+      [applicationId],
+    );
+    assert.deepEqual(paymentAttempts, [
+      { attempt_number: 1, outcome: "failure", amount_cents: 0 },
+      { attempt_number: 2, outcome: "success", amount_cents: 0 },
+    ]);
 
     const signInOfficer = async (index) => {
       const login = await request("/auth/login", {
@@ -174,6 +201,7 @@ test("citizen application moves through officer workflow and issues a verifiable
       await new Promise((resolve) => server.close(resolve));
     }
     if (applicationId) {
+      await pool.execute("DELETE FROM payment_attempts WHERE application_id = ?", [applicationId]);
       await pool.execute("DELETE FROM certificates WHERE application_id = ?", [applicationId]);
       await pool.execute("DELETE FROM applications WHERE id = ?", [applicationId]);
     }

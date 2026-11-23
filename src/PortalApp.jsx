@@ -73,6 +73,10 @@ function displayDate(value) {
   return new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
+function displayMoney(amountCents, currency = "USD") {
+  return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amountCents / 100);
+}
+
 function displayStatus(status) {
   return statusLabels[status] || status.replaceAll("_", " ");
 }
@@ -170,10 +174,16 @@ function App() {
   }
 
   function closeDialog() {
+    const wasPayment = activeDialog?.type === "payment";
     if (dialogRef.current?.open) dialogRef.current.close();
     setActiveDialog(null);
     setDialogError("");
     setDecisionNote("");
+    if (wasPayment) {
+      setView("dashboard");
+      setRefreshVersion((version) => version + 1);
+      setNotice("Your application is saved. You can resume payment from your applications list.");
+    }
   }
 
   function startApplication(service) {
@@ -258,14 +268,44 @@ function App() {
             body: { serviceSlug: activeDialog.service.slug, formData },
           });
           applicationId = draft.id;
-          setActiveDialog((current) => ({ ...current, applicationId }));
         }
-        await apiRequest(`/applications/${applicationId}/submit`, { method: "POST", body: {} });
+        setActiveDialog({
+          type: "payment",
+          service: activeDialog.service,
+          applicationId,
+          paymentResult: null,
+        });
+        return;
       }
       closeDialog();
       setView("dashboard");
       setRefreshVersion((version) => version + 1);
       setNotice("Your application has been submitted and assigned for review.");
+    } catch (error) {
+      setDialogError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function simulatePayment(outcome) {
+    if (activeDialog?.type !== "payment") return;
+    setBusy(true);
+    setDialogError("");
+    try {
+      const result = await apiRequest(`/applications/${activeDialog.applicationId}/payments/simulate`, {
+        method: "POST",
+        body: { outcome },
+      });
+      if (result.status === "payment_failed") {
+        setActiveDialog((current) => ({ ...current, paymentResult: result.payment }));
+        setRefreshVersion((version) => version + 1);
+        return;
+      }
+      closeDialog();
+      setView("dashboard");
+      setRefreshVersion((version) => version + 1);
+      setNotice("Sandbox payment succeeded. Your application is now in review.");
     } catch (error) {
       setDialogError(error.message);
     } finally {
@@ -481,7 +521,7 @@ function App() {
 
       <footer className="site-footer"><div className="content-width footer-inner"><a className="footer-brand" href="#top"><Landmark size={19} aria-hidden="true" /> Civic Services</a><p>Accessible public services for everyone.</p><a href="#help">Accessibility <span aria-hidden="true">·</span> Privacy <span aria-hidden="true">·</span> Contact</a></div></footer>
 
-      <dialog className={`portal-dialog${activeDialog?.type === "detail" || activeDialog?.type === "application" ? " portal-dialog-wide" : ""}`} ref={dialogRef} onCancel={() => setActiveDialog(null)} onClose={() => setActiveDialog(null)} onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}>
+      <dialog className={`portal-dialog${["detail", "application", "payment"].includes(activeDialog?.type) ? " portal-dialog-wide" : ""}`} ref={dialogRef} onCancel={() => setActiveDialog(null)} onClose={() => setActiveDialog(null)} onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}>
         <button className="dialog-close" type="button" aria-label="Close dialog" onClick={closeDialog}><X size={20} /></button>
         {activeDialog?.type === "account" && (
           <div className="dialog-content">
@@ -537,6 +577,36 @@ function App() {
             </form>
           </div>
         )}
+        {activeDialog?.type === "payment" && (
+          <div className="dialog-content payment-dialog">
+            <span className="dialog-icon"><CreditCard size={21} aria-hidden="true" /></span>
+            <p className="eyebrow">SANDBOX PAYMENT · NO REAL CHARGE</p>
+            <h2 id="dialog-title">Confirm application payment</h2>
+            <p className="dialog-description">Choose a simulated result to test the application flow. A failed result is saved so you can retry.</p>
+            <div className="payment-order-summary">
+              <span className="payment-order-icon"><FileText size={18} aria-hidden="true" /></span>
+              <span><strong>{activeDialog.service.name}</strong><small>Application fee</small></span>
+              <b>{displayMoney(activeDialog.service.feeCents ?? activeDialog.paymentResult?.amountCents ?? 0)}</b>
+            </div>
+            <div className="sandbox-gateway-note"><ShieldCheck size={17} aria-hidden="true" /><span>Sandbox proxy gateway <small>Test mode · no card details or external provider</small></span></div>
+            {activeDialog.paymentResult?.outcome === "failure" && (
+              <div className="payment-result payment-result-failed" role="status">
+                <CircleAlert size={19} aria-hidden="true" />
+                <span><strong>Simulated payment failed</strong><small>No charge was made. Your application is saved and has not entered review. Try again when ready.</small><small>Reference: {activeDialog.paymentResult.providerReference}</small></span>
+              </div>
+            )}
+            {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+            <div className="payment-outcomes">
+              <button type="button" className="primary-button payment-success" onClick={() => simulatePayment("success")} disabled={busy}>
+                <CheckCircle2 size={17} aria-hidden="true" /> {busy ? "Processing..." : "Simulate success"}
+              </button>
+              <button type="button" className="secondary-button payment-failure" onClick={() => simulatePayment("failure")} disabled={busy}>
+                <CircleAlert size={17} aria-hidden="true" /> Simulate failure
+              </button>
+            </div>
+            <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Successful simulation submits your application for officer review</p>
+          </div>
+        )}
         {activeApplication && (
           <div className="dialog-content application-detail">
             <span className="dialog-icon"><FileText size={21} aria-hidden="true" /></span>
@@ -546,10 +616,13 @@ function App() {
             {activeApplication.status === "needs_resubmission" && user?.accountType === "citizen" && <div className="action-needed"><CircleAlert size={18} /><div><strong>More information needed</strong><p>{[...activeApplication.events].reverse().find((event) => event.type === "changes_requested")?.metadata?.note || "Update the requested information below."}</p></div></div>}
             <div className="detail-columns"><section><h3>Application details</h3><dl className="application-data">{activeApplication.fields.map((field) => <div key={field.key}><dt>{field.label}</dt><dd>{activeApplication.formData[field.key] || "Not provided"}</dd></div>)}</dl></section><section><h3>Review progress</h3><ol className="review-timeline">{activeApplication.steps.length ? activeApplication.steps.map((step) => <li className={`timeline-step timeline-${step.state}`} key={step.id}><span className="timeline-marker">{step.state === "approved" ? <CheckCircle2 size={17} /> : step.state === "in_review" ? <Clock3 size={17} /> : <span>{step.position}</span>}</span><div><strong>{step.title}</strong><small>{roleLabels[step.officerRole] || step.officerRole}{step.officerName ? ` · ${step.officerName}` : ""}</small>{step.state === "needs_resubmission" && step.decisionNote && <p>{step.decisionNote}</p>}</div><span className="timeline-state">{displayStatus(step.state)}</span></li>) : <li className="timeline-step"><span className="timeline-marker"><span>1</span></span><div><strong>Draft</strong><small>Submit this application to begin review.</small></div></li>}</ol></section></div>
             <section className="event-history"><h3>Activity</h3><ol>{activeApplication.events.map((event) => <li key={event.id}><span className="event-dot" /><div><p>{event.message}</p><small>{displayDate(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}</small></div></li>)}</ol></section>
+            {activeApplication.paymentAttempts.length > 0 && <section className="payment-history"><h3>Payment attempts</h3><ol>{activeApplication.paymentAttempts.map((attempt) => <li key={attempt.attemptNumber}><span className={`payment-attempt-mark payment-attempt-${attempt.outcome}`}>{attempt.outcome === "success" ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}</span><span><strong>{attempt.outcome === "success" ? "Simulated success" : "Simulated failure"}</strong><small>Attempt {attempt.attemptNumber} · {attempt.providerReference}</small></span><b>{displayMoney(attempt.amountCents, attempt.currency)}</b></li>)}</ol></section>}
             {activeApplication.certificate && <div className="certificate-panel"><BadgeCheck size={21} /><div><strong>Certificate issued</strong><small>{activeApplication.certificate.certificateNumber}</small></div><button type="button" className="icon-text-button" onClick={() => downloadCertificate(activeApplication.id)} disabled={busy}><Download size={16} /> Download PDF</button></div>}
             {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
             <div className="dialog-actions detail-actions">
               {user?.accountType === "citizen" && activeApplication.status === "needs_resubmission" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "application", mode: "resubmit", applicationId: activeApplication.id, service: { slug: activeApplication.serviceSlug, name: activeApplication.serviceName, fields: activeApplication.fields }, formData: activeApplication.formData }); }}>Update and resubmit <ArrowRight size={16} /></button>}
+              {user?.accountType === "citizen" && activeApplication.status === "draft" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "application", mode: "edit", applicationId: activeApplication.id, service: { slug: activeApplication.serviceSlug, name: activeApplication.serviceName, fields: activeApplication.fields }, formData: activeApplication.formData }); }}>Continue draft <ArrowRight size={16} /></button>}
+              {user?.accountType === "citizen" && activeApplication.status === "payment_failed" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "payment", applicationId: activeApplication.id, service: { name: activeApplication.serviceName, feeCents: activeApplication.feeCents }, paymentResult: activeApplication.paymentAttempts.at(-1) }); }}>Retry sandbox payment <ArrowRight size={16} /></button>}
               {user?.accountType === "citizen" && !["issued", "rejected", "withdrawn"].includes(activeApplication.status) && <button className="secondary-button danger-button" type="button" onClick={() => withdrawApplication(activeApplication.id)} disabled={busy}>Withdraw application</button>}
               {user?.accountType === "officer" && activeApplication.status === "in_review" && (
                 <div className="officer-decision">
