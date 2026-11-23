@@ -4,16 +4,18 @@
 - Click the **Continue** icon on the left sidebar.
 - Enter your Anthropic, OpenAI, or free Google Gemini API key in the Settings (Gear icon) to use it.
 
-## ⚛️ React Frontend (Vite)
-A React starter app is ready in the `frontend/` folder with dependencies already installed.
+## React App (Vite)
+The React app is in the workspace root.
 
-1. Open a terminal in the IDE (`Ctrl + \``).
-2. Run:
+1. Install dependencies:
    ```bash
-   cd frontend
+   npm install
+   ```
+2. Start the development server:
+   ```bash
    npm run dev
    ```
-3. Open the app in your browser at: **http://<VM-IP>:8446**
+3. Open the local URL printed by Vite.
 
 ## 🗄️ Database Connection (MySQL)
 Your database is already running.
