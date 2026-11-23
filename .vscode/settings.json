@@ -3,11 +3,15 @@
     {
       "name": "Civic Services MySQL",
       "driver": "MySQL",
+      "connectionMethod": "Server and Port",
       "server": "hemang-db",
       "port": 3306,
       "database": "taskdb",
       "username": "developer",
-      "askForPassword": true,
+      "usePassword": "Ask on connect",
+      "mysqlOptions": {
+        "authProtocol": "default"
+      },
       "previewLimit": 50
     }
   ]
