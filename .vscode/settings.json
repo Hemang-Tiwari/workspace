@@ -1,0 +1,14 @@
+{
+  "sqltools.connections": [
+    {
+      "name": "Civic Services MySQL",
+      "driver": "MySQL",
+      "server": "hemang-db",
+      "port": 3306,
+      "database": "taskdb",
+      "username": "developer",
+      "askForPassword": true,
+      "previewLimit": 50
+    }
+  ]
+}
