@@ -8,9 +8,12 @@ const services = [
     name: "Benefits and support",
     description: "Find financial help, family support, and benefits you may be eligible for.",
     fields: [
-      { key: "support_type", label: "What support do you need?", type: "select", required: true, options: ["Income support", "Family support", "Disability support", "Other"] },
-      { key: "household_size", label: "How many people are in your household?", type: "number", required: true, min: 1, max: 20 },
-      { key: "details", label: "Tell us a little more", type: "textarea", required: true, maxLength: 3000 },
+      { key: "support_type", section: "Your situation", label: "What support do you need?", type: "select", required: true, options: ["Income support", "Family support", "Disability support", "Other"], helpText: "Choose the option that best matches your request." },
+      { key: "household_size", section: "Your situation", label: "People in your household", type: "number", required: true, min: 1, max: 20, helpText: "Include yourself and anyone you currently support." },
+      { key: "income_band", section: "Your situation", label: "Approximate monthly household income", type: "select", required: true, options: ["No household income", "Under $1,000", "$1,000 to $2,499", "$2,500 to $4,999", "$5,000 or more", "Prefer not to say"] },
+      { key: "details", section: "Request details", label: "How can we help?", type: "textarea", required: true, maxLength: 3000, placeholder: "Share the details that will help us understand your request.", helpText: "Please do not include bank account numbers or other financial credentials." },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
+      { key: "contact_phone", section: "How to reach you", label: "Phone number (optional)", type: "tel", required: false, maxLength: 24, placeholder: "+1 555 010 1234", helpText: "Include your country code if you are outside the United States." },
     ],
   },
   {
@@ -18,9 +21,11 @@ const services = [
     name: "Taxes and payments",
     description: "Manage tax details, make a payment, or find help with a bill.",
     fields: [
-      { key: "tax_year", label: "Tax year", type: "text", required: true, maxLength: 4 },
-      { key: "issue_type", label: "What do you need help with?", type: "select", required: true, options: ["A bill", "A return", "A payment", "Other"] },
-      { key: "details", label: "Describe your request", type: "textarea", required: true, maxLength: 3000 },
+      { key: "tax_year", section: "Tax request", label: "Tax year", type: "number", required: true, min: 2000, max: 2035, helpText: "Enter a year from 2000 to 2035." },
+      { key: "issue_type", section: "Tax request", label: "What do you need help with?", type: "select", required: true, options: ["A bill", "A return", "A payment", "An amended return", "Other"] },
+      { key: "reference_number", section: "Tax request", label: "Notice or reference number (optional)", type: "text", required: false, maxLength: 40, placeholder: "For example, the reference shown on your notice" },
+      { key: "details", section: "Request details", label: "Describe your request", type: "textarea", required: true, maxLength: 3000, placeholder: "Tell us what happened and what help you need.", helpText: "Do not include full payment-card or bank-account numbers." },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
     ],
   },
   {
@@ -28,9 +33,12 @@ const services = [
     name: "Identity and documents",
     description: "Apply for, renew, or update your personal documents.",
     fields: [
-      { key: "document_type", label: "Document type", type: "select", required: true, options: ["Identity card", "Certificate", "Permit", "Other"] },
-      { key: "request_type", label: "What would you like to do?", type: "select", required: true, options: ["Apply", "Renew", "Update details", "Replace"] },
-      { key: "details", label: "Additional details", type: "textarea", required: true, maxLength: 3000 },
+      { key: "document_type", section: "Document request", label: "Document type", type: "select", required: true, options: ["Identity card", "Certificate", "Permit", "Other"] },
+      { key: "request_type", section: "Document request", label: "What would you like to do?", type: "select", required: true, options: ["Apply", "Renew", "Update details", "Replace"] },
+      { key: "legal_name", section: "Document request", label: "Name as it should appear", type: "text", required: true, maxLength: 120, placeholder: "First and last name" },
+      { key: "mailing_address", section: "Delivery details", label: "Mailing address", type: "textarea", required: true, maxLength: 500, placeholder: "Street, city, state or region, postal code" },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
+      { key: "details", section: "Additional information", label: "Anything else we should know?", type: "textarea", required: false, maxLength: 2000, placeholder: "Add optional details about your request." },
     ],
   },
   {
@@ -38,9 +46,12 @@ const services = [
     name: "Housing and local services",
     description: "Get help with housing, your neighborhood, and local services.",
     fields: [
-      { key: "address", label: "Address or neighborhood", type: "text", required: true, maxLength: 240 },
-      { key: "support_type", label: "What do you need help with?", type: "select", required: true, options: ["Housing support", "Repairs", "Local issue", "Other"] },
-      { key: "details", label: "Describe your request", type: "textarea", required: true, maxLength: 3000 },
+      { key: "support_type", section: "Property or service", label: "What do you need help with?", type: "select", required: true, options: ["Housing support", "Home repair", "Neighborhood issue", "Accessibility", "Other"] },
+      { key: "address", section: "Property or service", label: "Address or neighborhood", type: "textarea", required: true, maxLength: 300, placeholder: "Street address or nearest intersection" },
+      { key: "urgency", section: "Property or service", label: "How urgent is this?", type: "select", required: true, options: ["Routine", "Time-sensitive", "Urgent but not an emergency"], helpText: "If someone is in immediate danger, contact local emergency services." },
+      { key: "details", section: "Request details", label: "Describe the situation", type: "textarea", required: true, maxLength: 3000, placeholder: "What happened, and what outcome would help?" },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
+      { key: "contact_phone", section: "How to reach you", label: "Phone number (optional)", type: "tel", required: false, maxLength: 24, placeholder: "+1 555 010 1234" },
     ],
   },
   {
@@ -48,8 +59,11 @@ const services = [
     name: "Health and care",
     description: "Find health resources, care services, and help for your family.",
     fields: [
-      { key: "care_type", label: "Type of care or support", type: "select", required: true, options: ["Health resources", "Family care", "Accessibility", "Other"] },
-      { key: "details", label: "Tell us what you need", type: "textarea", required: true, maxLength: 3000 },
+      { key: "care_type", section: "Support request", label: "Type of care or support", type: "select", required: true, options: ["Health resources", "Family care", "Accessibility", "Caregiver support", "Other"] },
+      { key: "support_for", section: "Support request", label: "Who is this support for?", type: "select", required: true, options: ["Myself", "A family member", "Someone I care for", "Other"] },
+      { key: "details", section: "Support request", label: "What support are you looking for?", type: "textarea", required: true, maxLength: 3000, placeholder: "Describe the service or accommodation that would help.", helpText: "Please do not include emergency information or detailed medical records." },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
+      { key: "contact_phone", section: "How to reach you", label: "Phone number (optional)", type: "tel", required: false, maxLength: 24, placeholder: "+1 555 010 1234" },
     ],
   },
   {
@@ -57,8 +71,11 @@ const services = [
     name: "Work and retirement",
     description: "Explore employment resources, workplace information, and retirement support.",
     fields: [
-      { key: "request_type", label: "What do you need help with?", type: "select", required: true, options: ["Finding work", "Workplace information", "Retirement support", "Other"] },
-      { key: "details", label: "Describe your request", type: "textarea", required: true, maxLength: 3000 },
+      { key: "request_type", section: "Work and retirement", label: "What do you need help with?", type: "select", required: true, options: ["Finding work", "Workplace information", "Retirement support", "Training", "Other"] },
+      { key: "employment_status", section: "Work and retirement", label: "Current work situation", type: "select", required: true, options: ["Employed", "Looking for work", "Self-employed", "Retired", "Prefer not to say"] },
+      { key: "details", section: "Request details", label: "Describe what you need", type: "textarea", required: true, maxLength: 3000, placeholder: "Share the details that will help us route your request." },
+      { key: "contact_email", section: "How to reach you", label: "Email for application updates", type: "email", required: true, maxLength: 254, placeholder: "you@example.com" },
+      { key: "contact_phone", section: "How to reach you", label: "Phone number (optional)", type: "tel", required: false, maxLength: 24, placeholder: "+1 555 010 1234" },
     ],
   },
 ];

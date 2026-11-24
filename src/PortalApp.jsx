@@ -17,6 +17,7 @@ import {
   IdCard,
   Landmark,
   LockKeyhole,
+  LoaderCircle,
   LogOut,
   Mail,
   Menu,
@@ -77,6 +78,54 @@ function displayMoney(amountCents, currency = "USD") {
   return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(amountCents / 100);
 }
 
+function groupServiceFields(fields) {
+  const groups = new Map();
+  for (const field of fields) {
+    const title = field.section || "Application details";
+    if (!groups.has(title)) groups.set(title, { title, description: field.sectionDescription || "", fields: [] });
+    groups.get(title).fields.push(field);
+  }
+  return [...groups.values()];
+}
+
+function validateServiceForm(fields, values) {
+  const errors = {};
+  for (const field of fields) {
+    const rawValue = values[field.key];
+    const empty = rawValue === undefined || rawValue === null || rawValue === "";
+    if (empty) {
+      if (field.required) errors[field.key] = `${field.label} is required.`;
+      continue;
+    }
+    if (field.type === "number") {
+      const number = Number(rawValue);
+      if (!Number.isInteger(number)) errors[field.key] = `Enter a whole number for ${field.label.toLowerCase()}.`;
+      else if ((field.min !== undefined && number < field.min) || (field.max !== undefined && number > field.max)) {
+        errors[field.key] = `${field.label} must be between ${field.min} and ${field.max}.`;
+      }
+      continue;
+    }
+    const value = String(rawValue).trim();
+    if (field.required && !value) errors[field.key] = `${field.label} is required.`;
+    else if (field.maxLength && value.length > field.maxLength) errors[field.key] = `${field.label} must be ${field.maxLength} characters or fewer.`;
+    else if (field.minLength && value.length < field.minLength) errors[field.key] = `${field.label} must be at least ${field.minLength} characters.`;
+    else if (field.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) errors[field.key] = "Enter a valid email address.";
+    else if (field.type === "tel" && (!/^[+()\d.\-\s]+$/.test(value) || value.replace(/\D/g, "").length < 7)) errors[field.key] = "Enter a valid phone number.";
+    else if (field.options && !field.options.includes(value)) errors[field.key] = `Choose a valid option for ${field.label.toLowerCase()}.`;
+    else if (field.pattern && !new RegExp(field.pattern).test(value)) errors[field.key] = `${field.label} has an invalid format.`;
+  }
+  return errors;
+}
+
+function LoadingIndicator({ label }) {
+  return <span className="loading-indicator" role="status"><LoaderCircle className="loading-spinner" size={17} aria-hidden="true" /><span>{label}</span></span>;
+}
+
+function FormAlert({ message }) {
+  if (!message) return null;
+  return <div className="form-alert" role="alert"><CircleAlert size={18} aria-hidden="true" /><span>{message}</span></div>;
+}
+
 function displayStatus(status) {
   return statusLabels[status] || status.replaceAll("_", " ");
 }
@@ -87,14 +136,17 @@ function serviceIcon(slug) {
 
 function App() {
   const [services, setServices] = useState([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
   const [user, setUser] = useState(null);
   const [applications, setApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [view, setView] = useState("home");
   const [query, setQuery] = useState("");
   const [activeDialog, setActiveDialog] = useState(null);
   const [accountMode, setAccountMode] = useState("signin");
   const [pendingService, setPendingService] = useState(null);
   const [dialogError, setDialogError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState({});
   const [notice, setNotice] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -122,6 +174,8 @@ function App() {
       }
     }).catch((error) => {
       if (active) setNotice(error.message);
+    }).finally(() => {
+      if (active) setServicesLoading(false);
     });
     return () => { active = false; };
   }, []);
@@ -136,14 +190,18 @@ function App() {
   useEffect(() => {
     if (!user) {
       setApplications([]);
+      setApplicationsLoading(false);
       return undefined;
     }
     let active = true;
+    setApplicationsLoading(true);
     const endpoint = user.accountType === "officer" ? "/officer/queue" : "/applications";
     apiRequest(endpoint).then((result) => {
       if (active) setApplications(result.applications);
     }).catch((error) => {
       if (active) setNotice(error.message);
+    }).finally(() => {
+      if (active) setApplicationsLoading(false);
     });
     return () => { active = false; };
   }, [user, refreshVersion]);
@@ -170,6 +228,7 @@ function App() {
   function openAccount(mode = "signin") {
     setAccountMode(mode);
     setDialogError("");
+    setFieldErrors({});
     setActiveDialog({ type: "account" });
   }
 
@@ -202,16 +261,34 @@ function App() {
 
   async function handleAccountSubmit(event) {
     event.preventDefault();
-    setBusy(true);
     setDialogError("");
     const form = new FormData(event.currentTarget);
     const registering = accountMode === "register";
+    const email = String(form.get("email") || "").trim();
+    const password = String(form.get("password") || "");
+    if (registering && String(form.get("displayName") || "").trim().length < 2) {
+      setDialogError("Enter your name using at least 2 characters.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setDialogError("Enter a valid email address.");
+      return;
+    }
+    if (registering && (password.length < 12 || new TextEncoder().encode(password).length > 72)) {
+      setDialogError("Choose a password between 12 and 72 bytes.");
+      return;
+    }
+    if (!registering && !password) {
+      setDialogError("Enter your password to sign in.");
+      return;
+    }
+    setBusy(true);
     try {
       const result = await apiRequest(registering ? "/auth/register" : "/auth/login", {
         method: "POST",
         body: registering
-          ? { displayName: form.get("displayName"), email: form.get("email"), password: form.get("password") }
-          : { email: form.get("email"), password: form.get("password") },
+          ? { displayName: form.get("displayName"), email, password }
+          : { email, password },
       });
       setUser(result.user);
       setView("dashboard");
@@ -252,9 +329,18 @@ function App() {
   async function handleApplicationSubmit(event) {
     event.preventDefault();
     if (!activeDialog?.service) return;
+    const formData = activeDialog.formData || {};
+    const errors = validateServiceForm(activeDialog.service.fields, formData);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) {
+      setDialogError("Please review the highlighted fields before continuing.");
+      const firstInvalidField = activeDialog.service.fields.find((field) => errors[field.key]);
+      requestAnimationFrame(() => document.getElementById(`field-${firstInvalidField.key}`)?.focus());
+      return;
+    }
     setBusy(true);
     setDialogError("");
-    const formData = activeDialog.formData || {};
+    setFieldErrors({});
     try {
       let applicationId = activeDialog.applicationId;
       if (activeDialog.mode === "resubmit") {
@@ -377,6 +463,7 @@ function App() {
 
   const isOfficer = user?.accountType === "officer";
   const activeService = activeDialog?.service;
+  const activeFormGroups = activeService ? groupServiceFields(activeService.fields) : [];
   const activeApplication = activeDialog?.type === "detail" ? activeDialog.application : null;
 
   return (
@@ -465,7 +552,11 @@ function App() {
                 </div>
                 {searchSubmitted && query.trim() && <p className="results-label" aria-live="polite">{filteredServices.length} {filteredServices.length === 1 ? "topic" : "topics"} found for “{query.trim()}”</p>}
                 <div className="service-grid" aria-live="polite">
-                  {filteredServices.map((service) => {
+                  {servicesLoading ? (
+                    <div className="service-grid-skeleton" aria-label="Loading services">
+                      {Array.from({ length: 6 }, (_, index) => <div className="service-skeleton" key={index}><span /><i /><i /><b /></div>)}
+                    </div>
+                  ) : filteredServices.map((service) => {
                     const Icon = serviceIcon(service.slug);
                     return (
                       <button className="service-card" type="button" key={service.id} onClick={() => setActiveDialog({ type: "service", service })}>
@@ -477,8 +568,7 @@ function App() {
                       </button>
                     );
                   })}
-                  {filteredServices.length === 0 && <div className="empty-results"><Search size={23} aria-hidden="true" /><h3>No matching topics yet</h3><p>Try a broader search, or browse all services.</p><button type="button" onClick={() => { setQuery(""); setSearchSubmitted(false); }}>Clear search</button></div>}
-                  {services.length === 0 && <div className="empty-results"><Clock3 size={23} aria-hidden="true" /><h3>Loading services</h3><p>The catalog will appear when the service is available.</p></div>}
+                  {!servicesLoading && filteredServices.length === 0 && <div className="empty-results"><Search size={23} aria-hidden="true" /><h3>No matching topics yet</h3><p>Try a broader search, or browse all services.</p><button type="button" onClick={() => { setQuery(""); setSearchSubmitted(false); }}>Clear search</button></div>}
                 </div>
               </div>
             </section>
@@ -495,7 +585,11 @@ function App() {
               <div><span className="summary-number">{applications.filter((item) => item.status === "in_review").length}</span><span>In review</span></div>
               <div><span className="summary-number">{applications.filter((item) => item.status === "needs_resubmission").length}</span><span>Action needed</span></div>
             </div>
-            {applications.length ? (
+            {applicationsLoading ? (
+              <div className="application-list-skeleton" aria-label="Loading applications">
+                {Array.from({ length: 3 }, (_, index) => <div className="application-skeleton" key={index}><span /><i /><b /></div>)}
+              </div>
+            ) : applications.length ? (
               <div className="application-list">
                 {applications.map((application) => {
                   const Icon = serviceIcon(application.service_slug);
@@ -529,12 +623,12 @@ function App() {
             <p className="eyebrow">CIVIC SERVICES ACCOUNT</p>
             <h2>{accountMode === "signin" ? "Welcome back" : "Create your account"}</h2>
             <p className="dialog-description">{accountMode === "signin" ? "Sign in to manage your services securely." : "Create a citizen account to save and track applications."}</p>
-            <form className="account-form" onSubmit={handleAccountSubmit}>
+            <form className="account-form" noValidate onSubmit={handleAccountSubmit}>
               {accountMode === "register" && <><label htmlFor="account-name">Full name</label><span className="input-wrap"><UserRound size={17} aria-hidden="true" /><input id="account-name" name="displayName" autoComplete="name" minLength={2} maxLength={120} required autoFocus /></span></>}
               <label htmlFor="account-email">Email address</label><span className="input-wrap"><Mail size={17} aria-hidden="true" /><input id="account-email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required autoFocus={accountMode === "signin"} /></span>
               <label htmlFor="account-password">Password</label><span className="input-wrap"><LockKeyhole size={17} aria-hidden="true" /><input id="account-password" name="password" type="password" placeholder="At least 12 characters" autoComplete={accountMode === "signin" ? "current-password" : "new-password"} minLength={accountMode === "signin" ? 1 : 12} required /></span>
-              <button className="primary-button dialog-primary" type="submit" disabled={busy}>{busy ? "Please wait..." : accountMode === "signin" ? "Sign in" : "Create account"} <ArrowRight size={17} aria-hidden="true" /></button>
-              {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+              <button className="primary-button dialog-primary" type="submit" disabled={busy}>{busy ? <LoadingIndicator label="Securing your session..." /> : <>{accountMode === "signin" ? "Sign in" : "Create account"} <ArrowRight size={17} aria-hidden="true" /></>}</button>
+              <FormAlert message={dialogError} />
             </form>
             <p className="account-switch">{accountMode === "signin" ? "New to Civic Services?" : "Already have an account?"} <button type="button" onClick={() => { setAccountMode(accountMode === "signin" ? "register" : "signin"); setDialogError(""); }}> {accountMode === "signin" ? "Create an account" : "Sign in"}</button></p>
             <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Passwords are securely hashed</p>
@@ -556,24 +650,43 @@ function App() {
             <p className="eyebrow">{activeDialog.mode === "resubmit" ? "UPDATE YOUR APPLICATION" : "NEW APPLICATION · NO FEE"}</p>
             <h2 id="dialog-title">{activeService.name}</h2>
             <p className="dialog-description">{activeDialog.mode === "resubmit" ? "Update the requested information and return it to your assigned officer." : "Complete the form to submit your application for review."}</p>
-            <form className="application-form" onSubmit={handleApplicationSubmit}>
-              {activeService.fields.map((field) => (
-                <label className="form-field" key={field.key} htmlFor={`field-${field.key}`}>
-                  <span>{field.label}{field.required && <b aria-hidden="true"> *</b>}</span>
-                  {field.type === "select" ? (
-                    <select id={`field-${field.key}`} required={field.required} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))}>
-                      <option value="">Choose an option</option>{field.options.map((option) => <option value={option} key={option}>{option}</option>)}
-                    </select>
-                  ) : field.type === "textarea" ? (
-                    <textarea id={`field-${field.key}`} rows="4" required={field.required} maxLength={field.maxLength} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))} />
-                  ) : (
-                    <input id={`field-${field.key}`} type={field.type === "number" ? "number" : "text"} required={field.required} min={field.min} max={field.max} maxLength={field.maxLength} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: event.target.value } }))} />
-                  )}
-                </label>
+            <div className="application-form-heading"><span className="form-progress-icon"><FileText size={17} aria-hidden="true" /></span><span><strong>Application form</strong><small>Complete each section. Fields marked required must be filled in.</small></span></div>
+            <form className="application-form" noValidate onSubmit={handleApplicationSubmit}>
+              {activeFormGroups.map((group, groupIndex) => (
+                <fieldset className="form-section" key={group.title}>
+                  <legend><span className="form-section-number">{String(groupIndex + 1).padStart(2, "0")}</span><span>{group.title}</span></legend>
+                  {group.description && <p className="form-section-description">{group.description}</p>}
+                  <div className="form-section-fields">
+                    {group.fields.map((field) => {
+                      const error = fieldErrors[field.key];
+                      const describedBy = [field.helpText ? `field-help-${field.key}` : null, error ? `field-error-${field.key}` : null].filter(Boolean).join(" ") || undefined;
+                      const updateValue = (value) => {
+                        setActiveDialog((current) => ({ ...current, formData: { ...current.formData, [field.key]: value } }));
+                        if (fieldErrors[field.key]) setFieldErrors((current) => ({ ...current, [field.key]: undefined }));
+                      };
+                      return (
+                        <label className={`form-field${field.type === "textarea" ? " form-field-wide" : ""}${error ? " has-error" : ""}`} key={field.key} htmlFor={`field-${field.key}`}>
+                          <span>{field.label}{field.required && <b aria-hidden="true"> *</b>}</span>
+                          {field.type === "select" ? (
+                            <select id={`field-${field.key}`} aria-invalid={Boolean(error)} aria-describedby={describedBy} required={field.required} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => updateValue(event.target.value)}>
+                              <option value="">Choose an option</option>{field.options.map((option) => <option value={option} key={option}>{option}</option>)}
+                            </select>
+                          ) : field.type === "textarea" ? (
+                            <textarea id={`field-${field.key}`} aria-invalid={Boolean(error)} aria-describedby={describedBy} rows={field.maxLength > 1000 ? 4 : 3} required={field.required} maxLength={field.maxLength} placeholder={field.placeholder || ""} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => updateValue(event.target.value)} />
+                          ) : (
+                            <input id={`field-${field.key}`} aria-invalid={Boolean(error)} aria-describedby={describedBy} type={field.type} required={field.required} min={field.min} max={field.max} maxLength={field.maxLength} minLength={field.minLength} placeholder={field.placeholder || ""} value={activeDialog.formData?.[field.key] || ""} onChange={(event) => updateValue(event.target.value)} />
+                          )}
+                          {field.helpText && <small className="form-help" id={`field-help-${field.key}`}>{field.helpText}</small>}
+                          {error && <small className="field-error" id={`field-error-${field.key}`}><CircleAlert size={14} aria-hidden="true" /> {error}</small>}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
               ))}
               <div className="fee-notice"><CheckCircle2 size={17} aria-hidden="true" /> There is no fee for this application.</div>
-              {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
-              <div className="dialog-actions"><button className="secondary-button" type="button" onClick={closeDialog}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy ? "Submitting..." : activeDialog.mode === "resubmit" ? "Resubmit application" : "Submit application"} <ArrowRight size={17} aria-hidden="true" /></button></div>
+              <FormAlert message={dialogError} />
+              <div className="dialog-actions"><button className="secondary-button" type="button" onClick={closeDialog}>Cancel</button><button className="primary-button" type="submit" disabled={busy}>{busy ? <LoadingIndicator label="Saving application..." /> : <>{activeDialog.mode === "resubmit" ? "Resubmit application" : "Continue to payment"} <ArrowRight size={17} aria-hidden="true" /></>}</button></div>
             </form>
           </div>
         )}
@@ -595,13 +708,13 @@ function App() {
                 <span><strong>Simulated payment failed</strong><small>No charge was made. Your application is saved and has not entered review. Try again when ready.</small><small>Reference: {activeDialog.paymentResult.providerReference}</small></span>
               </div>
             )}
-            {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+            <FormAlert message={dialogError} />
             <div className="payment-outcomes">
               <button type="button" className="primary-button payment-success" onClick={() => simulatePayment("success")} disabled={busy}>
-                <CheckCircle2 size={17} aria-hidden="true" /> {busy ? "Processing..." : "Simulate success"}
+                {busy ? <LoadingIndicator label="Processing sandbox result..." /> : <><CheckCircle2 size={17} aria-hidden="true" /> Simulate success</>}
               </button>
               <button type="button" className="secondary-button payment-failure" onClick={() => simulatePayment("failure")} disabled={busy}>
-                <CircleAlert size={17} aria-hidden="true" /> Simulate failure
+                {busy ? <LoadingIndicator label="Processing..." /> : <><CircleAlert size={17} aria-hidden="true" /> Simulate failure</>}
               </button>
             </div>
             <p className="dialog-footnote"><ShieldCheck size={15} aria-hidden="true" /> Successful simulation submits your application for officer review</p>
@@ -617,8 +730,8 @@ function App() {
             <div className="detail-columns"><section><h3>Application details</h3><dl className="application-data">{activeApplication.fields.map((field) => <div key={field.key}><dt>{field.label}</dt><dd>{activeApplication.formData[field.key] || "Not provided"}</dd></div>)}</dl></section><section><h3>Review progress</h3><ol className="review-timeline">{activeApplication.steps.length ? activeApplication.steps.map((step) => <li className={`timeline-step timeline-${step.state}`} key={step.id}><span className="timeline-marker">{step.state === "approved" ? <CheckCircle2 size={17} /> : step.state === "in_review" ? <Clock3 size={17} /> : <span>{step.position}</span>}</span><div><strong>{step.title}</strong><small>{roleLabels[step.officerRole] || step.officerRole}{step.officerName ? ` · ${step.officerName}` : ""}</small>{step.state === "needs_resubmission" && step.decisionNote && <p>{step.decisionNote}</p>}</div><span className="timeline-state">{displayStatus(step.state)}</span></li>) : <li className="timeline-step"><span className="timeline-marker"><span>1</span></span><div><strong>Draft</strong><small>Submit this application to begin review.</small></div></li>}</ol></section></div>
             <section className="event-history"><h3>Activity</h3><ol>{activeApplication.events.map((event) => <li key={event.id}><span className="event-dot" /><div><p>{event.message}</p><small>{displayDate(event.createdAt)}{event.actorName ? ` · ${event.actorName}` : ""}</small></div></li>)}</ol></section>
             {activeApplication.paymentAttempts.length > 0 && <section className="payment-history"><h3>Payment attempts</h3><ol>{activeApplication.paymentAttempts.map((attempt) => <li key={attempt.attemptNumber}><span className={`payment-attempt-mark payment-attempt-${attempt.outcome}`}>{attempt.outcome === "success" ? <CheckCircle2 size={16} /> : <CircleAlert size={16} />}</span><span><strong>{attempt.outcome === "success" ? "Simulated success" : "Simulated failure"}</strong><small>Attempt {attempt.attemptNumber} · {attempt.providerReference}</small></span><b>{displayMoney(attempt.amountCents, attempt.currency)}</b></li>)}</ol></section>}
-            {activeApplication.certificate && <div className="certificate-panel"><BadgeCheck size={21} /><div><strong>Certificate issued</strong><small>{activeApplication.certificate.certificateNumber}</small></div><button type="button" className="icon-text-button" onClick={() => downloadCertificate(activeApplication.id)} disabled={busy}><Download size={16} /> Download PDF</button></div>}
-            {dialogError && <p className="form-message" role="alert">{dialogError}</p>}
+            {activeApplication.certificate && <div className="certificate-panel"><BadgeCheck size={21} /><div><strong>Certificate issued</strong><small>{activeApplication.certificate.certificateNumber}</small></div><button type="button" className="icon-text-button" onClick={() => downloadCertificate(activeApplication.id)} disabled={busy}>{busy ? <LoadingIndicator label="Preparing PDF..." /> : <><Download size={16} /> Download PDF</>}</button></div>}
+            <FormAlert message={dialogError} />
             <div className="dialog-actions detail-actions">
               {user?.accountType === "citizen" && activeApplication.status === "needs_resubmission" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "application", mode: "resubmit", applicationId: activeApplication.id, service: { slug: activeApplication.serviceSlug, name: activeApplication.serviceName, fields: activeApplication.fields }, formData: activeApplication.formData }); }}>Update and resubmit <ArrowRight size={16} /></button>}
               {user?.accountType === "citizen" && activeApplication.status === "draft" && <button className="primary-button" type="button" onClick={() => { setDialogError(""); setActiveDialog({ type: "application", mode: "edit", applicationId: activeApplication.id, service: { slug: activeApplication.serviceSlug, name: activeApplication.serviceName, fields: activeApplication.fields }, formData: activeApplication.formData }); }}>Continue draft <ArrowRight size={16} /></button>}

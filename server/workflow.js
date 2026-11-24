@@ -41,9 +41,19 @@ export function normalizeFormData(fields, data, requireRequired = false) {
     if (typeof rawValue !== "string") throw new ApiError(422, "INVALID_FIELD", `${field.label} must be text.`);
     const value = rawValue.trim();
     if (value.length > (field.maxLength || 3000)) throw new ApiError(422, "INVALID_FIELD", `${field.label} is too long.`);
+    if (field.minLength && value.length < field.minLength) throw new ApiError(422, "INVALID_FIELD", `${field.label} is too short.`);
     if (field.options && !field.options.includes(value)) throw new ApiError(422, "INVALID_FIELD", `Choose a valid option for ${field.label}.`);
+    if (field.type === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      throw new ApiError(422, "INVALID_FIELD", `Enter a valid email address for ${field.label}.`);
+    }
+    if (field.type === "tel" && (!/^[+()\d.\-\s]+$/.test(value) || value.replace(/\D/g, "").length < 7)) {
+      throw new ApiError(422, "INVALID_FIELD", `Enter a valid phone number for ${field.label}.`);
+    }
+    if (field.pattern && !new RegExp(field.pattern).test(value)) {
+      throw new ApiError(422, "INVALID_FIELD", `${field.label} has an invalid format.`);
+    }
     if (requireRequired && field.required && !value) throw new ApiError(422, "REQUIRED_FIELD", `${field.label} is required.`);
-    if (value) normalized[field.key] = value;
+    if (value) normalized[field.key] = field.type === "email" ? value.toLowerCase() : value;
   }
   return normalized;
 }

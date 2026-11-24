@@ -126,6 +126,51 @@
 .payment-history strong { color: #43574f; font-size: 10px; }
 .payment-history small { overflow: hidden; color: #7c8983; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .payment-history b { color: #42584f; font-size: 10px; }
+.application-form-heading { display: flex; align-items: center; gap: 11px; margin: 20px 0 22px; padding: 12px 14px; background: #f3f7f4; border: 1px solid #e4ebe6; border-radius: 4px; }
+.form-progress-icon { display: grid; flex: 0 0 35px; width: 35px; height: 35px; place-items: center; color: var(--green); background: #e2eee7; border-radius: 4px; }
+.application-form-heading > span:last-child { display: grid; gap: 4px; }
+.application-form-heading strong { color: #344840; font-size: 11px; }
+.application-form-heading small { color: #73827a; font-size: 10px; }
+.application-form { gap: 18px; }
+.form-section { min-width: 0; margin: 0; padding: 18px 0 0; border: 0; border-top: 1px solid #e5ebe7; }
+.form-section legend { display: flex; align-items: center; gap: 9px; width: 100%; padding: 0 0 12px; color: #29473d; font-family: Georgia, "Times New Roman", serif; font-size: 16px; font-weight: 600; }
+.form-section-number { display: grid; width: 25px; height: 25px; place-items: center; color: #4a7663; background: #eaf3ef; border-radius: 50%; font-family: "Avenir Next", Avenir, "Segoe UI", sans-serif; font-size: 9px; font-weight: 700; }
+.form-section-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 13px; }
+.form-field { min-width: 0; align-content: start; gap: 6px; }
+.form-field-wide { grid-column: 1 / -1; }
+.form-field > span:first-child { color: #334940; font-size: 11px; }
+.form-field b { color: #a64b3f; }
+.form-field input, .form-field select, .form-field textarea { min-height: 45px; border-color: #d7e1da; transition: border-color .16s ease, box-shadow .16s ease, background .16s ease; }
+.form-field textarea { min-height: 90px; }
+.form-field input:hover, .form-field select:hover, .form-field textarea:hover { border-color: #b7c9bd; }
+.form-field input::placeholder, .form-field textarea::placeholder { color: #9aa59f; font-size: 11px; }
+.form-field input:focus, .form-field select:focus, .form-field textarea:focus { background: #fff; box-shadow: 0 0 0 3px rgba(36, 92, 80, .1); }
+.form-field.has-error input, .form-field.has-error select, .form-field.has-error textarea { border-color: #bd6b60; background: #fffdfc; }
+.form-field.has-error input:focus, .form-field.has-error select:focus, .form-field.has-error textarea:focus { box-shadow: 0 0 0 3px rgba(166, 75, 63, .11); }
+.form-help { color: #7b8982; font-size: 9px; font-weight: 400; line-height: 1.45; }
+.field-error { display: flex; align-items: flex-start; gap: 5px; color: #a1483f; font-size: 10px; font-weight: 600; line-height: 1.4; }
+.field-error svg { flex: 0 0 auto; }
+.form-alert { display: flex; align-items: flex-start; gap: 9px; margin: 7px 0 3px; padding: 11px 12px; color: #8e3f36; background: #fbefed; border: 1px solid #f0d7d2; border-left: 3px solid #b75b4f; border-radius: 3px; font-size: 11px; line-height: 1.5; }
+.form-alert svg { flex: 0 0 auto; }
+.loading-indicator { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.loading-spinner { flex: 0 0 auto; animation: portal-spin .8s linear infinite; }
+.primary-button .loading-indicator { color: inherit; }
+@keyframes portal-spin { to { transform: rotate(360deg); } }
+@keyframes portal-shimmer { 100% { transform: translateX(100%); } }
+.service-grid-skeleton { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.service-skeleton, .application-skeleton { overflow: hidden; background: #fff; border: 1px solid #e8ede9; border-radius: 4px; }
+.service-skeleton { display: grid; align-content: start; gap: 13px; min-height: 207px; padding: 21px 22px; }
+.service-skeleton span, .service-skeleton i, .service-skeleton b, .application-skeleton span, .application-skeleton i, .application-skeleton b { position: relative; display: block; overflow: hidden; background: #edf1ee; border-radius: 4px; }
+.service-skeleton span { width: 40px; height: 40px; margin-bottom: 4px; }
+.service-skeleton i { width: 74%; height: 10px; }
+.service-skeleton i:nth-of-type(2) { width: 96%; height: 8px; }
+.service-skeleton b { width: 40%; height: 8px; margin-top: auto; }
+.service-skeleton span::after, .service-skeleton i::after, .service-skeleton b::after, .application-skeleton span::after, .application-skeleton i::after, .application-skeleton b::after { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.72), transparent); content: ""; transform: translateX(-100%); animation: portal-shimmer 1.4s ease-in-out infinite; }
+.application-list-skeleton { display: grid; gap: 8px; }
+.application-skeleton { display: flex; align-items: center; gap: 14px; min-height: 78px; padding: 12px 17px; }
+.application-skeleton span { flex: 0 0 39px; height: 39px; }
+.application-skeleton i { width: min(260px, 42%); height: 10px; }
+.application-skeleton b { width: 85px; height: 20px; margin-left: auto; }
 
 @media (max-width: 760px) {
   .header-user { padding: 12px 0; }
@@ -139,6 +184,8 @@
   .dashboard-summary > div { align-items: flex-start; flex-direction: column; gap: 3px; padding-inline: 10px; font-size: 9px; }
   .detail-columns { grid-template-columns: 1fr; gap: 22px; }
   .portal-dialog-wide .dialog-content { padding: 30px 24px 24px; }
+  .service-grid-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .service-skeleton { min-height: 208px; padding: 17px 15px; }
 }
 
 @media (max-width: 420px) {
@@ -154,4 +201,8 @@
   .certificate-panel { flex-wrap: wrap; }
   .certificate-panel .icon-text-button { width: 100%; margin-left: 31px; }
   .payment-outcomes { grid-template-columns: 1fr; }
+  .form-section-fields { grid-template-columns: 1fr; }
+  .form-field-wide { grid-column: auto; }
+  .service-grid-skeleton { grid-template-columns: 1fr; }
+  .service-skeleton { min-height: 182px; }
 }

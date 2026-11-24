@@ -429,20 +429,60 @@ api.get("/applications/:id/certificate", authenticate, async (req, res) => {
   if (!certificate) throw new ApiError(404, "CERTIFICATE_NOT_FOUND", "No certificate has been issued for this application.");
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename=\"${certificate.certificate_number}.pdf\"`);
-  const pdf = new PDFDocument({ size: "A4", margin: 60, info: { Title: `${certificate.service_name} certificate`, Author: config.issuer } });
+  const pdf = new PDFDocument({
+    size: "A4",
+    margin: 54,
+    info: {
+      Title: `${certificate.service_name} certificate`,
+      Author: config.issuer,
+      Subject: `Certificate ${certificate.certificate_number}`,
+    },
+  });
   pdf.pipe(res);
-  pdf.fontSize(12).fillColor("#245c50").text(config.issuer.toUpperCase(), { align: "center", characterSpacing: 1.2 });
-  pdf.moveDown(2).fontSize(28).fillColor("#1c302c").text("Service Certificate", { align: "center" });
-  pdf.moveDown(1.5).fontSize(13).fillColor("#354940").text("This document confirms that the application below completed all configured review steps.", { align: "center", lineGap: 5 });
-  pdf.moveDown(2).fontSize(11).fillColor("#64736e").text("ISSUED TO", { characterSpacing: 1 });
-  pdf.moveDown(0.5).fontSize(18).fillColor("#1c302c").text(certificate.citizen_name);
-  pdf.moveDown(1).fontSize(11).fillColor("#64736e").text("SERVICE", { characterSpacing: 1 });
-  pdf.moveDown(0.5).fontSize(15).fillColor("#1c302c").text(certificate.service_name);
-  pdf.moveDown(1.5).fontSize(11).fillColor("#354940").text(`Certificate number: ${certificate.certificate_number}`);
-  pdf.moveDown(0.5).text(`Application reference: ${application.reference_number}`);
-  pdf.moveDown(0.5).text(`Issued: ${new Date(certificate.issued_at).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" })}`);
-  pdf.moveDown(1).text(`Verification code: ${certificate.verification_code}`, { characterSpacing: 0.6 });
-  pdf.moveDown(2).fontSize(9).fillColor("#64736e").text("Verify this certificate through the Civic Services certificate verification endpoint. This generated document records completion of this portal workflow; its legal effect depends on the issuing agency and applicable law.", { align: "left", lineGap: 4 });
+  const pageWidth = pdf.page.width;
+  const pageHeight = pdf.page.height;
+  const frame = 28;
+  const contentLeft = 58;
+  const contentWidth = pageWidth - contentLeft * 2;
+  const issuedDate = new Date(certificate.issued_at).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+
+  pdf.rect(frame, frame, pageWidth - frame * 2, pageHeight - frame * 2).lineWidth(1).strokeColor("#8eaa99").stroke();
+  pdf.rect(frame + 6, frame + 6, pageWidth - (frame + 6) * 2, pageHeight - (frame + 6) * 2).lineWidth(.5).strokeColor("#d5e2d9").stroke();
+  pdf.circle(pageWidth / 2, 81, 15).fill("#245c50");
+  pdf.fontSize(13).fillColor("#ffffff").text("C", pageWidth / 2 - 5, 73, { width: 10, align: "center" });
+  pdf.fontSize(9).fillColor("#527366").text(config.issuer.toUpperCase(), contentLeft, 108, { width: contentWidth, align: "center", characterSpacing: 1.1 });
+  pdf.moveTo(contentLeft + 52, 126).lineTo(pageWidth - contentLeft - 52, 126).lineWidth(1).strokeColor("#d2a253").stroke();
+  pdf.fontSize(26).fillColor("#1c302c").text("Certificate of Completion", contentLeft, 148, { width: contentWidth, align: "center" });
+  pdf.fontSize(10).fillColor("#718179").text("OFFICIAL SERVICE RECORD", contentLeft, 187, { width: contentWidth, align: "center", characterSpacing: .8 });
+  pdf.fontSize(11).fillColor("#53665e").text("This certificate is issued to", contentLeft, 238, { width: contentWidth, align: "center" });
+  pdf.fontSize(23).fillColor("#1c302c").text(certificate.citizen_name, contentLeft, 263, { width: contentWidth, align: "center", lineBreak: false });
+  pdf.moveTo(contentLeft + 95, 301).lineTo(pageWidth - contentLeft - 95, 301).lineWidth(.7).strokeColor("#d9e3dd").stroke();
+  pdf.fontSize(10).fillColor("#53665e").text("for completing all required review steps for", contentLeft, 324, { width: contentWidth, align: "center" });
+  pdf.fontSize(18).fillColor("#245c50").text(certificate.service_name, contentLeft + 12, 349, { width: contentWidth - 24, align: "center", height: 48, ellipsis: true });
+  pdf.fontSize(9).fillColor("#718179").text("The application was reviewed and approved through the configured service workflow.", contentLeft, 405, { width: contentWidth, align: "center" });
+
+  const panelY = 455;
+  const panelHeight = 91;
+  const halfWidth = (contentWidth - 12) / 2;
+  const detailPanels = [
+    { x: contentLeft, label: "CERTIFICATE NUMBER", value: certificate.certificate_number },
+    { x: contentLeft + halfWidth + 12, label: "APPLICATION REFERENCE", value: application.reference_number },
+    { x: contentLeft, label: "DATE ISSUED", value: issuedDate },
+    { x: contentLeft + halfWidth + 12, label: "ISSUING AUTHORITY", value: config.issuer },
+  ];
+  for (const [index, item] of detailPanels.entries()) {
+    const rowY = panelY + Math.floor(index / 2) * (panelHeight + 10);
+    pdf.roundedRect(item.x, rowY, halfWidth, panelHeight, 4).fillAndStroke("#f4f7f5", "#e0e8e3");
+    pdf.fontSize(7).fillColor("#718179").text(item.label, item.x + 13, rowY + 15, { width: halfWidth - 26, characterSpacing: .6 });
+    pdf.fontSize(index === 3 ? 10 : 11).fillColor("#263f35").text(item.value, item.x + 13, rowY + 36, { width: halfWidth - 26, height: 34, ellipsis: true });
+  }
+
+  const verificationY = panelY + panelHeight * 2 + 23;
+  pdf.fontSize(8).fillColor("#718179").text("CERTIFICATE VERIFICATION CODE", contentLeft, verificationY, { width: contentWidth, align: "center", characterSpacing: .7 });
+  pdf.fontSize(13).fillColor("#245c50").text(certificate.verification_code, contentLeft, verificationY + 16, { width: contentWidth, align: "center", characterSpacing: 1.1 });
+  pdf.moveTo(contentLeft, pageHeight - 106).lineTo(pageWidth - contentLeft, pageHeight - 106).lineWidth(.7).strokeColor("#d9e3dd").stroke();
+  pdf.fontSize(8).fillColor("#718179").text("This generated document confirms completion of this portal workflow. Its legal effect depends on the issuing agency and applicable law. Verify the certificate using the code above.", contentLeft, pageHeight - 91, { width: contentWidth, align: "center", lineGap: 3 });
+  pdf.fontSize(7).fillColor("#8a9890").text("CIVIC SERVICES  |  DIGITAL CERTIFICATE", contentLeft, pageHeight - 53, { width: contentWidth, align: "center", characterSpacing: .7 });
   pdf.end();
 });
 
