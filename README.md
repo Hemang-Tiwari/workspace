@@ -1,5 +1,7 @@
 # Welcome to your Interview Environment, hemang! 👋
 
+> Candidate setup and troubleshooting: see [CANDIDATE_ENVIRONMENT_GUIDE.md](CANDIDATE_ENVIRONMENT_GUIDE.md).
+
 ## 🤖 AI Assistant Setup (Continue)
 - Click the **Continue** icon on the left sidebar.
 - Enter your Anthropic, OpenAI, or free Google Gemini API key in the Settings (Gear icon) to use it.
@@ -57,20 +59,8 @@ All seeded service fees are zero. In development, the sandbox proxy lets a citiz
 
 Run checks with `npm run test:unit`, `npm run test:integration`, and `npm run build`. The integration test uses the configured MySQL database and removes its temporary records.
 
-## 🗄️ Database Connection (MySQL)
-Your database is already running.
-
-**How to view the database visually in the IDE:**
-1. Click the **SQLTools** (Database) icon on the left sidebar.
-2. Click **Add New Connection** -> Select **MySQL**.
-3. Fill in the details:
-   - **Connection Name:** InterviewDB
-   - **Server Address:** `hemang-db`
-   - **Port:** `3306`
-   - **Database:** `taskdb`
-   - **Username:** `developer`
-   - **Password:** `devpass`
-4. Click **Save Connection** and then **Connect Now**.
+## Database Connection
+The workspace includes a SQLTools profile. See [CANDIDATE_ENVIRONMENT_GUIDE.md](CANDIDATE_ENVIRONMENT_GUIDE.md) for candidate-specific host setup and the HTTP Results-panel workaround.
 
 ### 🔗 Ready-to-use Connection Strings for your code:
 **For .NET:**

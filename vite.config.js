@@ -1,32 +1,19 @@
 import { defineConfig } from "vite";
 
-const proxyBase = "/proxy/8446/";
+const appPort = Number(process.env.APP_PORT || 5173);
 
 export default defineConfig({
-  base: proxyBase,
+  base: "/",
   server: {
     host: "0.0.0.0",
-    port: 8446,
+    port: 5173,
     strictPort: true,
+    hmr: process.env.APP_PORT ? { clientPort: appPort } : undefined,
     proxy: {
-      [`${proxyBase}api`]: {
+      "/api": {
         target: "http://127.0.0.1:3001",
         changeOrigin: true,
-        rewrite: (path) => path.replace(proxyBase.slice(0, -1), ""),
       },
     },
   },
-  plugins: [
-    {
-      name: "proxy-prefix-rewrite",
-      configureServer(server) {
-        server.middlewares.use((request, _response, next) => {
-          if (request.url?.startsWith("/") && !request.url.startsWith(proxyBase)) {
-            request.url = `${proxyBase.slice(0, -1)}${request.url}`;
-          }
-          next();
-        });
-      },
-    },
-  ],
 });
